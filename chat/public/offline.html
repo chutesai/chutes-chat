@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#191e23" media="(prefers-color-scheme: dark)">
+  <title>Offline · Chutes Chat</title>
+  <link rel="icon" href="/icons/favicon-32.png">
+  <style>
+    /* The Chutes brand palette (chat/src/styles/globals.css), light and dark. */
+    :root { color-scheme: light dark; --paper: #f3f0e8; --panel: #f8f6f1; --ink: #0e1621; --reading: #34414e;
+      --muted: #57616b; --rule: #c1c0b9; --copper: #895024; --action-bg: #14212d; --action-fg: #f2f1ee; }
+    @media (prefers-color-scheme: dark) {
+      :root { --paper: #191e23; --panel: #1f252b; --ink: #f2ede3; --reading: #d0cfc8; --muted: #abb2b8;
+        --rule: #485157; --copper: #e4ae80; --action-bg: #e6e3db; --action-fg: #192128; }
+    }
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      font-family: Arial, sans-serif; background: var(--paper); color: var(--ink); -webkit-font-smoothing: antialiased; }
+    main { box-sizing: border-box; width: min(460px, calc(100vw - 2rem)); padding: 2.25rem 2rem;
+      background: var(--panel); border: 1px solid var(--rule); }
+    .brand { display: flex; align-items: center; gap: 0.35em; font-size: 22px; font-weight: 600; letter-spacing: -0.035em; }
+    .brand svg { height: 0.82em; width: auto; fill: currentColor; }
+    .brand b { font-weight: 400; color: var(--copper); letter-spacing: -0.02em; }
+    .eyebrow { margin: 1.75rem 0 0; font: 11px/1.4 ui-monospace, Menlo, monospace; letter-spacing: 0.02em; color: var(--muted); }
+    h1 { margin: 0.5rem 0 0; font-size: 26px; font-weight: 500; letter-spacing: -0.02em; }
+    p { font-size: 14px; line-height: 1.6; color: var(--reading); }
+    a { display: flex; align-items: center; justify-content: center; height: 44px; margin-top: 1.5rem;
+      background: var(--action-bg); color: var(--action-fg); text-decoration: none; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="brand" role="img" aria-label="Chutes Chat">
+      <svg viewBox="10 17 56 37" aria-hidden="true"><path d="M12.2 32.3 32.5 20.4Q40.8 15.3 49.3 19.4L64.2 26.1Q65.9 26.8 64.7 28.4C51.1 25.3 43 27.8 36.1 35.2L25.5 48.6Q23.5 51.2 21.7 48.9L11.3 35.3Q10.2 33.6 12.2 32.3Z"/><path d="M36.1 43.1C43.3 34.1 52.9 31.8 63.4 35.1Q64.5 35.5 63.3 36.7C53.5 36.8 48.2 43.4 44.5 50.7Q42.9 54.4 39.8 51.7L36 48.5Q33.4 46.5 36.1 43.1Z"/></svg>
+      <span aria-hidden="true">chutes<b>Chat</b></span>
+    </div>
+    <p class="eyebrow">Chutes Chat</p>
+    <h1>You're offline.</h1>
+    <p>Chutes Chat needs a connection: your chats are stored encrypted on the server and decrypted in this browser, and every reply comes from a model on Chutes.</p>
+    <a href="/">Try again</a>
+  </main>
+</body>
+</html>

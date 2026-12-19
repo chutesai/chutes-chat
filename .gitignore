@@ -1,0 +1,25 @@
+node_modules/
+dist/
+dist-production/
+.astro/
+.wrangler/
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+coverage/
+*.log
+.DS_Store
+__pycache__/
+*.py[cod]
+
+# Local browser evidence and validation logs
+.local/
+
+# Chat end-to-end runs (chat/e2e)
+chat/e2e/.auth/
+chat/e2e/test-results/
+chat/e2e/playwright-report/
+chat/e2e/.dist/

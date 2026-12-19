@@ -1,0 +1,29 @@
+{
+  "extends": "../tsconfig.json",
+  "include": [
+    "../.astro/types.d.ts",
+    "./src/**/*",
+    "./worker/**/*",
+    "./e2e/**/*",
+    "./*.ts",
+    "./*.mts"
+  ],
+  "exclude": [
+    "./dist",
+    "./e2e/.dist"
+  ],
+  "compilerOptions": {
+    "noUncheckedIndexedAccess": false,
+    "types": [
+      "node",
+      "vite/client",
+      "@testing-library/jest-dom/vitest"
+    ],
+    "paths": {
+      "@/*": [
+        "./src/*"
+      ]
+    },
+    "verbatimModuleSyntax": false
+  }
+}

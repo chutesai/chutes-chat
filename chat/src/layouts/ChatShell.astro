@@ -1,0 +1,70 @@
+---
+import 'katex/dist/katex.min.css';
+import '../styles/globals.css';
+import { installStaleAssetReload } from '../../../src/lib/stale-asset-reload';
+// Through the alias, not a relative path: Astro derives the page's <astro-island uid> from the import as resolved, and a
+// relative import resolves to this checkout's absolute path, so the built pages would differ between checkouts
+// (chat/scripts/check-reproducible.mjs).
+import { ChatRoot } from '@/app/root';
+import { THEME_COLOR } from '../lib/theme';
+import { linkPreview } from '../lib/link-preview';
+
+/**
+ * Every chat page: the document (head and metadata) and the one React root, which draws the page for the current path
+ * (app/root.tsx). The chat Worker adds a fresh nonce to every script and the page CSP, and
+ * sets `data-theme`, `color-scheme` and `theme-color` from the theme cookie (chat/worker/index.ts); as built, the page
+ * is the "system" theme.
+ */
+interface Props {
+  title?: string;
+  description?: string;
+  /** A shared chat's page: never indexed, no referrer, and the same preview for every link. */
+  share?: boolean;
+  /** The page has an address of its own (canonical link, og:url); not the 404 page, which answers any missing path. */
+  canonical?: boolean;
+}
+const { title = 'Chutes Chat', description = 'Chat with open models on Chutes. Chats are encrypted in this browser before they are stored.', share = false, canonical = true } = Astro.props;
+// Every page's link preview (lib/link-preview.ts), under the build's origin (astro.chat.config.mjs `site`). A shared
+// chat's page is served at every /s/<id> and names no address of its own: only the generic title and text above.
+const preview = linkPreview({
+  origin: Astro.site!,
+  path: canonical && !share ? Astro.url.pathname : null,
+  title,
+  description,
+  imageVersion: __CHAT_PREVIEW_IMAGE_VERSION__,
+});
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" data-theme-color="light" media="(prefers-color-scheme: light)" content={THEME_COLOR.light} />
+    <meta name="theme-color" data-theme-color="dark" media="(prefers-color-scheme: dark)" content={THEME_COLOR.dark} />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="robots" content={share ? 'noindex, nofollow, nocache' : 'noindex, nofollow'} />
+    {share && <meta name="googlebot" content="noindex, nofollow" />}
+    {share && <meta name="referrer" content="no-referrer" />}
+    {preview.canonical && <link rel="canonical" href={preview.canonical} />}
+    {preview.meta.map(([key, name, content]) => key === 'property' ? <meta property={name} content={content} /> : <meta name={name} content={content} />)}
+    <meta name="application-name" content="Chutes Chat" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Chutes Chat" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+    <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" sizes="180x180" />
+    <link rel="preload" href="/fonts/geist-variable.woff2" as="font" type="font/woff2" crossorigin />
+    {/* Inline, so it runs even when this page's hashed files are from an earlier deployment. */}
+    <script is:inline set:html={`(${installStaleAssetReload})(window);`} />
+  </head>
+  <body class="min-h-screen bg-bg font-sans text-fg">
+    <ChatRoot client:only="react">
+      <main slot="fallback" class="flex min-h-screen items-center justify-center px-4 text-sm text-muted">Loading…</main>
+    </ChatRoot>
+  </body>
+</html>

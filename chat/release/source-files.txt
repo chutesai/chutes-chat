@@ -1,0 +1,55 @@
+# The files of the chat's public source repository (https://github.com/chutesai/chutes-chat): what `pnpm build:chat`,
+# `pnpm test:chat` and `pnpm check:chat` read. Each release's snapshot is these files of its commit, unchanged, plus
+# chat/release/source.json naming the commit (chat/scripts/lib/snapshot.mjs); CI builds every change's snapshot and
+# requires the same build (chat/scripts/check-reproducible.mjs).
+#
+# path: a file; dir/: every file under it; !path or !dir/: leave out what an earlier line took in;
+# source -> target: a file at another path.
+
+# The toolchain, the dependencies and the chat build's configuration
+.gitignore
+.node-version
+.npmrc
+package.json
+pnpm-lock.yaml
+pnpm-workspace.yaml
+tsconfig.json
+astro.chat.config.mjs
+
+# The chat: its pages and code, tests, Worker, scripts and release pins. A new file in one of these directories is
+# published with the next release; anything else under chat/ only once it is listed here. Left out: the Workers'
+# deployment configuration (chat/wrangler*.jsonc) and its test.
+chat/tsconfig.json
+chat/vitest.config.mts
+chat/vitest.setup.ts
+chat/e2e/
+chat/public/
+chat/scripts/
+chat/src/
+chat/vendor/
+chat/wasm/
+chat/worker/
+!chat/worker/config.test.ts
+chat/release/chat-release.pub
+chat/release/rekor.pub
+chat/release/source-files.txt
+# The repository's README, LICENSE and NOTICE, at its root
+chat/release/repository/README.md -> README.md
+chat/release/repository/LICENSE -> LICENSE
+chat/release/repository/NOTICE -> NOTICE
+
+# The site code the chat uses: the stale-asset reload of every page (chat/src/layouts/ChatShell.astro), and the API
+# proxy of the chat Worker (chat/worker/index.ts) with what it imports
+src/lib/stale-asset-reload.ts
+worker/proxy.ts
+worker/historical-models.ts
+worker/legacy-billing.ts
+worker/legacy-tracking.ts
+src/lib/auth-paths.ts
+src/content/historical-model-redirects.json
+src/content/historical-model-view-redirects.json
+src/content/tracking-query-parameters.json
+
+# The font chat/scripts/og-image.mjs draws the link preview image in, and its licence
+public/fonts/ibm-plex-sans-variable-latin.woff2
+public/fonts/ibm-plex-sans-OFL.txt

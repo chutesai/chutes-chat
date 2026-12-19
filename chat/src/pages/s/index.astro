@@ -1,0 +1,8 @@
+---
+import ChatShell from '../../layouts/ChatShell.astro';
+
+// Every shared page looks the same to crawlers and link unfurlers: the chat is encrypted and its key lives in the URL
+// fragment, which never reaches a server. No title, text or image of the chat goes into the page. The chat Worker
+// serves this page for every /s/<id>.
+---
+<ChatShell share title="Shared chat · Chutes Chat" description="An end-to-end encrypted chat shared from Chutes Chat. Open the link to read it." />

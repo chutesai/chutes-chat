@@ -1,0 +1,110 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "Qwen/Qwen3.6-27B-TEE",
+      "object": "model",
+      "owned_by": "chutes",
+      "chute_id": "e2e-qwen",
+      "context_length": 16384,
+      "max_model_len": 16384,
+      "max_output_length": 4096,
+      "input_modalities": ["text"],
+      "output_modalities": ["text"],
+      "supported_features": ["reasoning", "structured_outputs"],
+      "supported_sampling_parameters": ["temperature", "top_p", "top_k", "repetition_penalty", "frequency_penalty", "presence_penalty"],
+      "pricing": { "prompt": 0.1, "completion": 0.4 },
+      "confidential_compute": true
+    },
+    {
+      "id": "Mock/Alt-1",
+      "object": "model",
+      "owned_by": "chutes",
+      "chute_id": "e2e-alt-1",
+      "context_length": 16384,
+      "max_output_length": 4096,
+      "input_modalities": ["text"],
+      "output_modalities": ["text"],
+      "supported_features": ["reasoning", "structured_outputs"],
+      "supported_sampling_parameters": ["temperature", "top_p", "top_k", "repetition_penalty", "frequency_penalty", "presence_penalty"],
+      "pricing": { "prompt": 0.2, "completion": 0.8 }
+    },
+    {
+      "id": "Mock/Alt-2",
+      "object": "model",
+      "owned_by": "chutes",
+      "chute_id": "e2e-alt-2",
+      "context_length": 16384,
+      "max_output_length": 4096,
+      "input_modalities": ["text"],
+      "output_modalities": ["text"],
+      "supported_features": ["structured_outputs"],
+      "supported_sampling_parameters": ["temperature", "top_p", "top_k", "repetition_penalty", "frequency_penalty", "presence_penalty"],
+      "pricing": { "prompt": 0.05, "completion": 0.2 }
+    },
+    {
+      "id": "Mock/Vision-Tools",
+      "object": "model",
+      "owned_by": "chutes",
+      "chute_id": "e2e-vision-tools",
+      "context_length": 32768,
+      "max_output_length": 4096,
+      "input_modalities": ["text", "image"],
+      "output_modalities": ["text"],
+      "supported_features": ["tools", "structured_outputs"],
+      "supported_sampling_parameters": ["temperature", "top_p", "top_k", "repetition_penalty", "frequency_penalty", "presence_penalty"],
+      "pricing": { "prompt": 0.15, "completion": 0.6 }
+    },
+    {
+      "id": "Mock/Image-Only",
+      "object": "model",
+      "owned_by": "chutes",
+      "chute_id": "e2e-image",
+      "input_modalities": ["text"],
+      "output_modalities": ["image"],
+      "pricing": { "prompt": 0, "completion": 0 }
+    },
+    {
+      "id": "stub/model-TEE",
+      "object": "model",
+      "owned_by": "chutes",
+      "chute_id": "6a4c2d8e-1b3f-4c5d-8e9f-0a1b2c3d4e5f",
+      "context_length": 16384,
+      "max_output_length": 4096,
+      "input_modalities": ["text", "image"],
+      "output_modalities": ["text"],
+      "supported_features": ["tools", "structured_outputs"],
+      "supported_sampling_parameters": ["temperature", "top_p", "top_k", "repetition_penalty", "frequency_penalty", "presence_penalty"],
+      "pricing": { "prompt": 0.1, "completion": 0.4 },
+      "confidential_compute": true
+    },
+    {
+      "id": "stub/other-TEE",
+      "object": "model",
+      "owned_by": "chutes",
+      "chute_id": "7b5d3e9f-2c4a-4d6e-9fa0-1b2c3d4e5f60",
+      "context_length": 16384,
+      "max_output_length": 4096,
+      "input_modalities": ["text"],
+      "output_modalities": ["text"],
+      "supported_features": ["structured_outputs"],
+      "supported_sampling_parameters": ["temperature", "top_p", "top_k", "repetition_penalty", "frequency_penalty", "presence_penalty"],
+      "pricing": { "prompt": 0.1, "completion": 0.4 },
+      "confidential_compute": true
+    },
+    {
+      "id": "stub/swapped-TEE",
+      "object": "model",
+      "owned_by": "chutes",
+      "chute_id": "5c3d2e1f-0000-4000-8000-0000000000b1",
+      "context_length": 16384,
+      "max_output_length": 4096,
+      "input_modalities": ["text"],
+      "output_modalities": ["text"],
+      "supported_features": ["structured_outputs"],
+      "supported_sampling_parameters": ["temperature", "top_p", "top_k", "repetition_penalty", "frequency_penalty", "presence_penalty"],
+      "pricing": { "prompt": 0.1, "completion": 0.4 },
+      "confidential_compute": true
+    }
+  ]
+}

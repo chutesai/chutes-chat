@@ -1,0 +1,25 @@
+# Text that does not belong in a public repository's source: comments, test names, messages and docs that a reader
+# outside the team can't use. chat/scripts/public-text-check.mjs reads this file; it is meant to be copied as is into
+# any public repository, with that repository's exceptions in its own allow file.
+#
+# One rule per line: <id> <scope> /<regex>/<flags> <message>
+#   scope `text`: the whole line. `comment`: the comment part of a line (`//`, `/* */`, `#`, `<!-- -->`), and every
+#   line of Markdown and plain-text files. `code-comment`: the comment part in code files only. `path`: the file's
+#   path.
+
+todo            comment       /\b(?:TODO|FIXME|XXX|HACK)\b/                                                     Leftover marker: do the work or drop the note.
+hedge           comment       /\b(?:for now|for the time being|as far as we know|probably|presumably|hopefully|TBD|not yet (?:built|supported|implemented|done|public|published|available))\b/i    Hedge: say what the code does.
+work-item       text          /\((?:WS|FE|BE|SX|[DP])[0-9]+(?:\.[0-9]+)?\)|\bWS[0-9]+\.[0-9]+\b|\b[A-Z]-W[0-9]+\b/      Work-item code: give the reason itself.
+phase           text          /\bPhase ?[0-9]|\bphase [0-9]+\b|(?<![A-Za-z])phase[_-]?[0-9]|[a-z]Phase[0-9]|\bPHASE[_-]?[0-9]/    Project phase: name the feature instead.
+phase-file      path          /(?<![A-Za-z])phase[0-9]/i                                                       Project phase in a file name: name what the file holds.
+review-ref      comment       /\b(?:security review|review round|round [0-9]+ of review|triage|security fix(?:es)?|the review (?:found|asked))\b/i    Review bookkeeping: say what the code guarantees.
+design-doc      text          /\b(?!README|CHANGELOG|LICENSE|NOTICE|CONTRIBUTING|SECURITY|BUILD|CODE_OF_CONDUCT)[A-Z][A-Z0-9_-]{2,}\.md\b|§ ?[0-9]/    Pointer to an internal design document: give the reason here.
+pr-ref          comment       /\b(?:PR|pull request) ?#[0-9]+/i                                                 Pointer to a pull request: give the reason here.
+line-ref        comment       /\b[\w-]+\.(?:ts|tsx|js|mjs|py|go|rs):[0-9]+\b/                                   Line number pointer: it goes stale; name the function.
+history         comment       /\b(?:used to (?:be|have|do|run|read|write|call|send|store|keep|return)|no longer (?:compiles|works)|since the port|ported from|as before|(?:older|earlier) builds?|was changed to|the (?:old|original) (?:app|client|implementation))\b/i    History: describe the code as it is.
+incident        comment       /\b(?:staging showed|the user reported|was reported|the reported|regression test for)\b/i   Incident story: state the behaviour the code or test pins.
+filler          comment       /\b(?:note that|it'?s important to|it is important to|this ensures|robust|comprehensive|seamless(?:ly)?|leverag(?:e|es|ing)|delve)\b/i    Filler: state the fact.
+shouty-value    text          /\b(?:EVIL|ATTACKER|PWNED|HACKED|HACKER|MALICIOUS)\b/                              Shouty test value: name what the input is.
+hostile-value   text          /\bevil\b/i                                                                      Test value named for an attack: name what it is (other.example, untrusted.example).
+shouty-comment  code-comment  /\b(?:NOT|NEVER|ONLY|ALWAYS|WILL|NOW|WITHOUT|EXACTLY|MUST)\b/                        Capitals for emphasis: give the reason instead.
+home-path       text          /\/home\/[a-z][\w.-]*\/|\/Users\/[A-Za-z][\w.-]*\//                               Personal path: use a relative path or a variable.

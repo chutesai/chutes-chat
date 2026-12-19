@@ -1,0 +1,63 @@
+Chutes Chat
+Copyright Chutes Global Corp (https://chutes.ai)
+
+This repository is licensed under the PolyForm Shield License 1.0.0 (LICENSE,
+https://polyformproject.org/licenses/shield/1.0.0), except the material below, which is
+published by its owners and included unchanged.
+
+chat/wasm/mlkem/third_party/mlkem-native/
+    mlkem-native v2.1.0 (https://github.com/pq-code-package/mlkem-native): Apache-2.0 OR ISC OR
+    MIT, its LICENSE. VENDORED in the same directory says what was copied.
+
+chat/wasm/mlkem/mlkem_wasm.c
+    MIT License (notice M1 below), as its SPDX line says.
+
+chat/src/lib/e2e/mlkem.wasm
+    Compiled from the two entries above (chat/wasm/mlkem/build.sh): their licences.
+
+chat/src/lib/e2e/testdata/e2ee-proxy-crypto-vectors.json
+    The known-answer vectors of chutesai/e2ee-proxy (https://github.com/chutesai/e2ee-proxy,
+    tests/crypto/vectors.json at commit 7d40b48): MIT License (notice M1 below).
+
+chat/public/fonts/geist-variable.woff2, chat/public/fonts/geist-italic-variable.woff2
+    Geist, from the geist 1.10.0 npm package: SIL Open Font License 1.1,
+    chat/public/fonts/geist-OFL.txt.
+
+chat/public/fonts/ibm-plex-mono-*.woff2
+    IBM Plex Mono, from the @fontsource/ibm-plex-mono 5.3.2 npm package: SIL Open Font License
+    1.1, chat/public/fonts/ibm-plex-mono-OFL.txt.
+
+public/fonts/ibm-plex-sans-variable-latin.woff2
+    IBM Plex Sans (variable, Latin subset), as Google Fonts serves it (ibmplexsans v23): SIL Open
+    Font License 1.1, public/fonts/ibm-plex-sans-OFL.txt. chat/scripts/og-image.mjs draws the link preview image in it.
+
+chat/vendor/chutes-attest-web-0.1.0-v0.11.0.tgz
+    The chutes-attest-web package of chutesai/chutes-attest v0.11.0
+    (https://github.com/chutesai/chutes-attest): PolyForm Shield License 1.0.0 and MIT, as the
+    LICENSE, NOTICE and THIRD_PARTY_LICENSES files in the package say.
+
+The dependencies that package.json and pnpm-lock.yaml name are installed by pnpm and are not part
+of this repository; each carries its own licence.
+
+
+M1. The MIT License
+
+Copyright (c) 2026 Chutes Global Corp
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
