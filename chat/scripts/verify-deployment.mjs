@@ -61,7 +61,7 @@ export function parseArgs(argv) {
     else if (arg === '--files-only') options.filesOnly = true;
     else if (arg === '--rekor-url') options.rekorUrl = value();
     else if (arg === '--rekor-key') options.rekorKey = value();
-    else throw new Error(`unknown argument ${arg}`);
+    else throw new Error(`unknown argument ${arg} (usage: node chat/scripts/verify-deployment.mjs [--origin URL] [--rebuild | --files-only] [--rekor-url URL])`);
   }
   const origin = new URL(options.origin);
   const local = origin.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname);
@@ -194,9 +194,9 @@ export function rebuild(commit, { token = process.env.GITHUB_TOKEN } = {}) {
   const problems = toolchainProblems(dir, { env: buildEnv() });
   if (problems.length) throw new Error(`the rebuild would not use the repository's toolchain: ${problems.join('; ')}`);
   const platform = `${process.platform}-${process.arch}`;
-  if (platform !== BUILD_PLATFORM) console.log(`NOTE releases are built on ${BUILD_PLATFORM}; a rebuild on ${platform} may differ through the native build tools`);
+  if (platform !== BUILD_PLATFORM) console.log(`NOTE releases are built on ${BUILD_PLATFORM}; this rebuild runs on ${platform}`);
   const node = readFileSync(join(dir, '.node-version'), 'utf8').trim();
-  if (process.versions.node !== node) console.log(`NOTE releases are built with node ${node}; this rebuild runs ${process.versions.node}, which may differ`);
+  if (process.versions.node !== node) console.log(`NOTE releases are built with node ${node}; this rebuild runs node ${process.versions.node}`);
   run(dir, 'pnpm', ['install', '--frozen-lockfile']);
   buildChat(dir);
   const dist = join(dir, 'chat/dist');
@@ -238,7 +238,7 @@ export async function main(argv, { fetchImpl = fetch, out = console.log, release
     }
     const release = testRelease ?? releaseKey();
     const log = pinnedRekor({ keyPath: options.rekorKey, url: options.rekorUrl });
-    if (options.rekorKey || options.rekorUrl) out(`NOTE the Rekor log is ${log.url} under ${options.rekorKey ?? 'the pinned key'}, not only the pinned public log`);
+    if (options.rekorKey || options.rekorUrl) out(`NOTE checking the Rekor log at ${log.url} under ${options.rekorKey ?? 'the pinned key'}`);
     try {
       const entry = await findLoggedRelease(options.origin, manifestBytes, { release, log, fetchImpl });
       const when = new Date(entry.integratedTime * 1000).toISOString();
@@ -263,9 +263,7 @@ export async function main(argv, { fetchImpl = fetch, out = console.log, release
     out(`RESULT FAIL: ${failures.length} problem(s)`);
     return 1;
   }
-  out(`RESULT PASS: ${options.origin} served this check the files of manifest ${manifestSha}${options.filesOnly ? '' : `, which is signed by the release key and in the Rekor log, and whose commit has a snapshot on ${PUBLIC_REPOSITORY} main`}${options.rebuild ? '; the snapshot rebuilds to it' : ''}.`);
-  out('       It covers only what this check received: a server can answer a browser, or another visitor, differently.');
-  if (!options.filesOnly) out('       Any logged release passes, including an earlier one; the log time above says which.');
+  out(`RESULT PASS: ${options.origin} served the files of manifest ${manifestSha}${options.filesOnly ? '' : `, signed by the release key and logged in Rekor; ${PUBLIC_REPOSITORY} main has its snapshot`}${options.rebuild ? ', which rebuilds to the same manifest' : ''}.`);
   return 0;
 }
 

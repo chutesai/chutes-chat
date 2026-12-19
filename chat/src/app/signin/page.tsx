@@ -69,7 +69,7 @@ function SignInForm() {
   return (
     <Card
       title="Sign in."
-      subtitle="Chat with open models. Chats are encrypted in this browser before they are stored, and every reply is billed to your Chutes balance."
+      subtitle="Chat with open models. Chats with TEE models are end-to-end encrypted. Chats and images are encrypted in your browser before they're stored, and every reply is billed to your Chutes balance."
     >
       <p className="text-sm leading-relaxed text-reading">
         Sign in with your Chutes account. No account yet? Create one on the Chutes sign-in page.

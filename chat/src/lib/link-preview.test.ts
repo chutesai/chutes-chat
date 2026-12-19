@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { linkPreview, PREVIEW_IMAGE, type LinkPreview } from './link-preview'
 import { pngSize } from '../../scripts/og-image.mjs'
 
-const page = { title: 'Chutes Chat', description: 'Chat with open models on Chutes.', imageVersion: '0123456789ab' }
+const page = { title: 'Chutes Chat', description: "Chat with open models. Chats with TEE models are end-to-end encrypted. Chats and images are encrypted in your browser before they're stored.", imageVersion: '0123456789ab' }
 const tag = (preview: LinkPreview, name: string) => preview.meta.filter(([, key]) => key === name).map(([, , content]) => content)
 
 describe('link previews', () => {
@@ -17,7 +17,7 @@ describe('link previews', () => {
       'og:type': 'website',
       'og:site_name': 'Chutes Chat',
       'og:title': 'Chutes Chat',
-      'og:description': 'Chat with open models on Chutes.',
+      'og:description': page.description,
       'og:url': 'https://chat.chutes.ai/library/',
       'og:image': image,
       'og:image:type': 'image/png',
@@ -26,7 +26,7 @@ describe('link previews', () => {
       'og:image:alt': PREVIEW_IMAGE.alt,
       'twitter:card': 'summary_large_image',
       'twitter:title': 'Chutes Chat',
-      'twitter:description': 'Chat with open models on Chutes.',
+      'twitter:description': page.description,
       'twitter:image': image,
       'twitter:image:alt': PREVIEW_IMAGE.alt,
     })

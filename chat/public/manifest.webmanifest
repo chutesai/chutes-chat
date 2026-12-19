@@ -1,7 +1,7 @@
 {
   "name": "Chutes Chat",
   "short_name": "Chutes Chat",
-  "description": "End-to-end encrypted chat with open models on Chutes.",
+  "description": "Chat with open models on Chutes. Chats with TEE models are end-to-end encrypted.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

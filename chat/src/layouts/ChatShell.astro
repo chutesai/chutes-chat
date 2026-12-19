@@ -23,7 +23,7 @@ interface Props {
   /** The page has an address of its own (canonical link, og:url); not the 404 page, which answers any missing path. */
   canonical?: boolean;
 }
-const { title = 'Chutes Chat', description = 'Chat with open models on Chutes. Chats are encrypted in this browser before they are stored.', share = false, canonical = true } = Astro.props;
+const { title = 'Chutes Chat', description = "Chat with open models. Chats with TEE models are end-to-end encrypted. Chats and images are encrypted in your browser before they're stored.", share = false, canonical = true } = Astro.props;
 // Every page's link preview (lib/link-preview.ts), under the build's origin (astro.chat.config.mjs `site`). A shared
 // chat's page is served at every /s/<id> and names no address of its own: only the generic title and text above.
 const preview = linkPreview({
