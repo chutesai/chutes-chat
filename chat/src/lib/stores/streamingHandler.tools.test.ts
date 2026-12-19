@@ -121,6 +121,30 @@ describe('tool frames during a reply', () => {
   })
 })
 
+describe('the web search VMs a reply used', () => {
+  it('stores one record per VM inside the reply, and shows them on the streaming node', async () => {
+    seed()
+    useMessageGraphStore.getState().setStreaming({ active: true, nodeIds: new Set(), abortController: new AbortController() })
+    const first = { endpoint_id: 'f3d28571-e2df-4862-b45a-d2112267c8c6', instance_id: '5813945712345678901', verified_at: '2026-12-19T12:00:00.000Z', document_sha256: 'a'.repeat(64), entry_index: 0, machine_type: 'c3-standard-4', image_sha256: 'b'.repeat(64), measurement_key_sha256: 'c'.repeat(64), mrtd: 'd'.repeat(96), rtmr0: 'e'.repeat(96), tcb: 'UpToDate', verifier: 'test' }
+    const second = { ...first, instance_id: '5813945712345678902' }
+    const live: Array<Partial<Message>> = []
+    vi.mocked(api.sendMessage).mockImplementation(async (params) => {
+      params.onSearchVm?.(first)
+      params.onSearchVm?.(second)
+      // A later search through the first VM replaces its record.
+      params.onSearchVm?.({ ...first, verified_at: '2026-12-19T12:05:00.000Z' })
+      live.push({ ...[...useMessageGraphStore.getState().nodes.values()].find((n) => n.status === 'streaming')!.message })
+      params.onChunk('Answer.')
+      params.onDone('Answer.', { generationId: 'g', userMessageId: 'u1', assistantMessageId: 'a', finishReason: 'stop' })
+    })
+    const result = await executeStream({ chatId: CHAT_ID, message: 'x', messageHistory: [], model: 'm', maxTokens: 10, tools: { web_search: true }, parentNodeId: 'u1', creds: CREDS })
+    expect(live[0].search_vms?.map((record) => record.instance_id)).toEqual(['5813945712345678902', '5813945712345678901'])
+    const stored = JSON.parse(vi.mocked(api.storeMessage).mock.calls[0][0].encryptedContent)
+    expect(stored.search_vms).toEqual([second, { ...first, verified_at: '2026-12-19T12:05:00.000Z' }])
+    expect(useMessageGraphStore.getState().nodes.get(result.storedId!)?.message.search_vms).toHaveLength(2)
+  })
+})
+
 describe('reply text after tool rounds', () => {
   it('stores the server’s merged full_response (one leading think block)', async () => {
     seed()

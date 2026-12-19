@@ -12,6 +12,7 @@
 import { config } from './config'
 import { auth, type User } from './auth'
 import {
+  ACCOUNT_DELETE,
   CHAT_SESSION,
   MAX_MODEL_REQUEST_BYTES,
   PIN_RESET,
@@ -29,7 +30,7 @@ import { withTestModeHeader } from './test-mode'
 import { e2eChuteFor } from './e2e/models'
 import type { SendHistoryEntry } from './send-history'
 import type { PinKdfParams } from './pin-kdf'
-import { sanitizeCitations, type E2ERecord } from './message-payload'
+import { sanitizeCitations, type E2ERecord, type SearchVmRecord } from './message-payload'
 import { validateAuthUrl } from './safe-urls'
 import type {
   ChatContextStats,
@@ -349,13 +350,14 @@ export interface PinVerifyData {
 // ---------------------------------------------------------------------------
 
 /** What this browser started a step-up for. */
-export type StepUpPurpose = 'pin_reset' | 'dek_rotate' | 'dek_delete'
+export type StepUpPurpose = 'pin_reset' | 'dek_rotate' | 'dek_delete' | 'account_delete'
 
 /** The server's name for each purpose (lib/api-paths.ts). */
-export const SERVER_STEP_UP_PURPOSE: Record<StepUpPurpose, ServerStepUpPurpose> = {
+export const SERVER_STEP_UP_PURPOSE: Record<StepUpPurpose, ServerStepUpPurpose | 'account_delete'> = {
   pin_reset: 'pin_reset',
   dek_rotate: 'dek_rotate',
   dek_delete: 'dek_drop',
+  account_delete: 'account_delete',
 }
 
 /** The server wants a (new) step-up for this operation: run the round-trip again. */
@@ -406,6 +408,33 @@ export async function testStepUp(purpose: StepUpPurpose): Promise<void> {
     body: JSON.stringify({ purpose: SERVER_STEP_UP_PURPOSE[purpose] }),
   })
   if (!response.ok) throw await toApiError(response, 'Test-mode confirmation failed')
+}
+
+export interface DeleteAccountResponse {
+  success: boolean
+  message: string
+  deleted_chats?: number
+  deleted_messages?: number
+  deleted_files?: number
+  /** Stored files the server could not delete with the answer; its cleanup removes them. */
+  storage_delete_failed_count?: number
+}
+
+/**
+ * Delete the chat account: the server deletes everything the chat stores for it (chats, files, shared links, settings,
+ * the PIN and the wrapped key), ends its sessions on every device and expires this browser's cookies. It spends this
+ * session's `account_delete` step-up (a fresh Chutes sign-in, lib/step-up.ts) and refuses without one (403
+ * `step_up_required`). The Chutes account and its balance stay. Any 200 means the account is deleted.
+ */
+export async function deleteAccount(): Promise<DeleteAccountResponse> {
+  const response = await auth.authFetch(ACCOUNT_DELETE, {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ confirm: true }),
+  })
+  if (!response.ok) throw await stepUpAwareError(response, 'Failed to delete your chat account')
+  // The status is the answer: a body that can't be read changes nothing.
+  return response.json().catch(() => ({ success: true, message: '' }))
 }
 
 export async function getPinVerifyData(): Promise<PinVerifyData> {
@@ -1201,6 +1230,8 @@ export interface SendMessageParams {
   onImage?: (frame: ImageFrame) => void
   /** The reply runs end-to-end encrypted (lib/e2e): the instance that serves it and its verdict. */
   onE2E?: (record: E2ERecord) => void
+  /** A web search VM the turn's search went to (lib/websearch), verified first. */
+  onSearchVm?: (record: SearchVmRecord) => void
   onContextStats?: (stats: SendMessageContextStats) => void
   onChunk: (chunk: string, meta?: SendMessageChunkMeta) => void
   onDone: (fullResponse: string, meta?: SendMessageDoneMeta) => void

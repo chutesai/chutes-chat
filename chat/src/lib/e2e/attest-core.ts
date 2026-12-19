@@ -33,8 +33,10 @@ import {
 } from 'chutes-attest-web'
 import { bucketAccepted, bucketAcceptedUntil, bucketNonce } from './bucket'
 import { sha256Hex, utf8 } from './bytes'
-import type { InstanceVerdict, ListedInstance, VerdictCode, VerifyRequest } from './attest-types'
+import type { InstanceVerdict, ListedInstance, SearchVerdict, SearchVerifyRequest, VerdictCode, VerifyRequest } from './attest-types'
 import { ATTEST_WEB_PIN } from './attest-pin'
+import { createVmAttestor, type SearchEvidenceBundle } from '../websearch/vm-attest'
+import type { SearchPins } from '../websearch/pin'
 
 // The Playwright build reads recorded copies from its own origin (chat/e2e/e2e-frontend.sh), so no test leaves the
 // machine; every other build compiles this choice out.
@@ -57,6 +59,8 @@ export interface AttestorOptions {
   /** The DCAP module's bytes (tests); else the bundled file. */
   dcapBytes?: () => Promise<Uint8Array>
   sleep?: (ms: number) => Promise<void>
+  /** The web search VMs' pins (tests); else the bundle's (lib/websearch/pin.ts). */
+  searchPins?: SearchPins
 }
 
 interface Cached<T> { value: T; expires: number }
@@ -361,8 +365,27 @@ export function createAttestor(options: AttestorOptions = {}) {
     return instances.map((instance) => out.get(instance.instanceId)!)
   }
 
+  // The web search VMs (lib/websearch): the same DCAP module, collateral cache and relay mapping.
+  const searchVerifier = createVmAttestor({
+    fetch: (input, init) => doFetch(input, init),
+    now,
+    ensureDcap,
+    cache,
+    relayUrl,
+    pins: options.searchPins,
+    verifierName: `${VERIFIER_NAME}; ${API_VERSION}`,
+  })
+
   return {
     verifyInstances,
+    /** One web search VM instance (lib/websearch/vm-attest.ts). Never throws. */
+    verifySearchInstance(request: SearchVerifyRequest): Promise<SearchVerdict> {
+      return searchVerifier.verifySearchInstance(request)
+    },
+    /** The last verification of a web search VM instance, as a downloadable record (public material only). */
+    searchBundle(instanceId: string): SearchEvidenceBundle | null {
+      return searchVerifier.bundle(instanceId)
+    },
     /** The last evidence verified for the instance, as a downloadable record (no content: public evidence only). */
     bundle(chuteId: string, instanceId: string): EvidenceBundle | null {
       return bundles.get(`${chuteId}/${instanceId}`) ?? null

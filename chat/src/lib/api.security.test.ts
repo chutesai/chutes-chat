@@ -87,6 +87,32 @@ describe('step-up', () => {
   })
 })
 
+describe('deleting the chat account', () => {
+  it('is a CSRF-checked POST that names nothing but the confirmation, with the step-up purpose as the server knows it', async () => {
+    fetchMock.mockImplementation(async () => json({ success: true, message: 'Chat account deleted.', deleted_chats: 2 }))
+    await expect(api.deleteAccount()).resolves.toMatchObject({ success: true, deleted_chats: 2 })
+    const [call] = calls()
+    expect(call[0]).toBe('/api/chat/account/delete')
+    expect(call[1].method).toBe('POST')
+    expect(JSON.parse(String(call[1].body))).toEqual({ confirm: true })
+    expect(headerOf(call, 'X-CSRF-Token')).toBe('csrf-token')
+    expect(headerOf(call, 'X-Step-Up-Token')).toBeNull()
+    expect(api.SERVER_STEP_UP_PURPOSE.account_delete).toBe('account_delete')
+  })
+
+  it('maps 403 step_up_required to StepUpRequiredError, and keeps the server’s sentence for a 503', async () => {
+    fetchMock.mockImplementation(async () => json({ detail: { error: 'step_up_required', message: 'Confirm with Chutes to continue.' } }, 403))
+    await expect(api.deleteAccount()).rejects.toBeInstanceOf(api.StepUpRequiredError)
+    fetchMock.mockImplementation(async () => json({ detail: 'Your chat account could not be deleted right now. Try again.' }, 503))
+    await expect(api.deleteAccount()).rejects.toMatchObject({ status: 503, message: 'Your chat account could not be deleted right now. Try again.' })
+  })
+
+  it('a 200 is the answer, whatever its body', async () => {
+    fetchMock.mockImplementation(async () => new Response('<html>', { status: 200 }))
+    await expect(api.deleteAccount()).resolves.toMatchObject({ success: true })
+  })
+})
+
 describe('the site session', () => {
   it('reads the session with this origin’s cookies, and a signed-out answer carries no token', async () => {
     fetchMock.mockImplementation(async () => json({ signed_in: false, csrf_token: 'ignored' }))

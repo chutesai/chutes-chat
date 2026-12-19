@@ -101,6 +101,33 @@ export interface E2ERecord {
   verifier?: string
 }
 
+/**
+ * A web search VM a reply's turn searched through (lib/websearch), as verified before the query was sealed to it:
+ * the endpoint and instance, the measurement document and entry its registers matched, the key that signed the
+ * document, the image and Intel's TCB status. Only a verified VM is ever used, so every record is a pass.
+ */
+export interface SearchVmRecord {
+  endpoint_id: string
+  instance_id: string
+  verified_at: string
+  /** sha256 of the signed measurement document, the matched entry's index and its machine type. */
+  document_sha256: string
+  entry_index: number
+  machine_type: string
+  /** The VM image the document names (the listing's `vm.image_sha256`). */
+  image_sha256: string
+  /** SHA-256 of the 32-byte Ed25519 key that signed the document, lower hex. */
+  measurement_key_sha256?: string
+  /** The quote's MRTD and RTMR0, lower hex. */
+  mrtd?: string
+  rtmr0?: string
+  tcb?: string
+  verifier?: string
+}
+
+/** At most this many search VM records per reply (one per VM used in the turn). */
+export const MAX_SEARCH_VM_RECORDS = 8
+
 /** Everything a message carries besides its text. */
 export interface MessageExtras {
   attachments?: MessageAttachment[]
@@ -109,6 +136,7 @@ export interface MessageExtras {
   tools?: ToolRecord[]
   imported?: ImportedFrom
   e2e?: E2ERecord
+  search_vms?: SearchVmRecord[]
 }
 
 export interface MessagePayload extends MessageExtras {
@@ -235,6 +263,42 @@ export function sanitizeE2ERecord(value: unknown): E2ERecord | undefined {
   })
 }
 
+const hexOf = (value: unknown, length: number): string | undefined =>
+  typeof value === 'string' && value.length === length && /^[0-9a-f]+$/.test(value) ? value : undefined
+
+export function sanitizeSearchVmRecords(value: unknown): SearchVmRecord[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const out: SearchVmRecord[] = []
+  for (const item of value.slice(0, MAX_SEARCH_VM_RECORDS)) {
+    if (!isObject(item)) continue
+    const endpointId = short(item.endpoint_id, 64)
+    const instanceId = short(item.instance_id, 64)
+    const verifiedAt = short(item.verified_at, 64)
+    const documentSha256 = hexOf(item.document_sha256, 64)
+    const imageSha256 = hexOf(item.image_sha256, 64)
+    const entryIndex = num(item.entry_index)
+    const machineType = short(item.machine_type, 64)
+    if (!endpointId || !instanceId || !verifiedAt || Number.isNaN(Date.parse(verifiedAt)) || !documentSha256 || !imageSha256 || !machineType) continue
+    if (entryIndex === undefined || !Number.isInteger(entryIndex) || entryIndex < 0) continue
+    out.push(withOptional<SearchVmRecord>({
+      endpoint_id: endpointId,
+      instance_id: instanceId,
+      verified_at: verifiedAt,
+      document_sha256: documentSha256,
+      entry_index: entryIndex,
+      machine_type: machineType,
+      image_sha256: imageSha256,
+    }, {
+      measurement_key_sha256: hexOf(item.measurement_key_sha256, 64),
+      mrtd: hexOf(item.mrtd, 96),
+      rtmr0: hexOf(item.rtmr0, 96),
+      tcb: short(item.tcb, 40),
+      verifier: short(item.verifier),
+    }))
+  }
+  return out.length > 0 ? out : undefined
+}
+
 /** The payload object inside `plaintext`, or null when it is plain text. */
 function parseStructured(plaintext: string): MessagePayload | null {
   // Cheap reject: a JSON object starts with "{" (after optional whitespace).
@@ -255,6 +319,7 @@ function parseStructured(plaintext: string): MessagePayload | null {
     tools: sanitizeTools(parsed.tools),
     imported: sanitizeImported(parsed.imported),
     e2e: sanitizeE2ERecord(parsed.e2e),
+    search_vms: sanitizeSearchVmRecords(parsed.search_vms),
   }
 }
 
@@ -273,6 +338,7 @@ export function decodeMessageContent(plaintext: string): DecodedMessageContent {
   if (payload.tools) out.tools = payload.tools
   if (payload.imported) out.imported = payload.imported
   if (payload.e2e) out.e2e = payload.e2e
+  if (payload.search_vms) out.search_vms = payload.search_vms
   return out
 }
 
@@ -286,7 +352,7 @@ function finalTools(tools: ToolRecord[] | undefined): ToolRecord[] | undefined {
 export function hasMessageExtras(extras: MessageExtras): boolean {
   return Boolean(
     extras.attachments?.length || extras.images?.length || extras.citations?.length || extras.tools?.length
-      || extras.imported || extras.e2e,
+      || extras.imported || extras.e2e || extras.search_vms?.length,
   )
 }
 
@@ -301,6 +367,7 @@ export function encodeMessagePayload(text: string, extras: MessageExtras = {}): 
   if (tools) payload.tools = tools
   if (extras.imported) payload.imported = extras.imported
   if (extras.e2e) payload.e2e = extras.e2e
+  if (extras.search_vms?.length) payload.search_vms = extras.search_vms
   return JSON.stringify(payload)
 }
 
@@ -313,6 +380,7 @@ export function extrasOf(message: MessageExtras): MessageExtras {
   if (message.tools?.length) out.tools = message.tools
   if (message.imported) out.imported = message.imported
   if (message.e2e) out.e2e = message.e2e
+  if (message.search_vms?.length) out.search_vms = message.search_vms
   return out
 }
 

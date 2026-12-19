@@ -354,7 +354,7 @@ export async function buildShareSnapshot(input: BuildShareInput, shareKey: Crypt
         )),
       } : {}),
     }
-    for (const key of ['attachments', 'images', 'citations', 'tools', 'imported', 'e2e'] as const) {
+    for (const key of ['attachments', 'images', 'citations', 'tools', 'imported', 'e2e', 'search_vms'] as const) {
       if (node.payload[key] === undefined) delete node.payload[key]
     }
   }

@@ -16,6 +16,9 @@
  * `?step_up=pin_reset` link does nothing; and the server refuses an operation whose step-up this session doesn't hold.
  * The step-up is spent as soon as a request reaches the route, even when the route then refuses (a stale DEK
  * fingerprint, say), so callers read fresh state before starting one.
+ *
+ * Deleting the chat account (`account_delete`) takes the same round trip, from the settings panel or the unlock page
+ * (components/delete-account.tsx).
  */
 
 import * as api from './api'
@@ -25,7 +28,7 @@ import { markPinResetNotice } from './session-key'
 
 export type StepUpPurpose = api.StepUpPurpose
 
-const PURPOSES: ReadonlySet<StepUpPurpose> = new Set(['pin_reset', 'dek_rotate', 'dek_delete'])
+const PURPOSES: ReadonlySet<StepUpPurpose> = new Set(['pin_reset', 'dek_rotate', 'dek_delete', 'account_delete'])
 
 /** The step-up this browser started and the server's callback should come back with. */
 const PURPOSE_KEY = 'chutes_chat_step_up_purpose'
@@ -82,6 +85,8 @@ export async function beginStepUp(purpose: StepUpPurpose): Promise<StepUpStart> 
 export type StepUpOutcome =
   /** The PIN reset ran: the encrypted data is gone, and this browser's session continues without a PIN. */
   | { kind: 'pin_reset' }
+  /** The chat account is deleted and this browser is signed out. */
+  | { kind: 'account_deleted' }
   /** Nothing this page can finish (DEK re-wrap/drop are programmatic, or the purpose is unknown). */
   | { kind: 'unsupported'; purpose: string | null }
 
@@ -96,11 +101,59 @@ export async function resetPinWithStepUp(): Promise<void> {
   auth.clearAuth()
 }
 
+// Set when this page has deleted the chat account (in memory, since the deletion clears this origin's storage): the
+// account-deleted page then shows its notice without waiting for the session state to follow.
+let deletedHere = false
+
+/** Whether this page deleted the chat account. */
+export function accountDeletedHere(): boolean {
+  return deletedHere
+}
+
+/**
+ * Whether the account was deleted although the call failed. A refusal by the route (4xx) deleted nothing. Without an
+ * answer of the route's own (the connection dropped, a gateway timed out while the server deleted a large account's
+ * files), the session read decides: the deletion ends every session of the account.
+ */
+async function deletedWithoutAnAnswer(err: unknown): Promise<boolean> {
+  if (err instanceof api.ApiError && err.status >= 400 && err.status < 500) return false
+  try {
+    return !(await api.getSession()).signed_in
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Delete the chat account with this session's step-up. Replies, images and titles still generating are stopped first.
+ * The server deletes everything the chat stores for the account and ends its sessions on every device; this browser
+ * then clears what it kept for the account, as a sign-out does. A refusal leaves the account and the session as they
+ * were.
+ */
+export async function deleteAccountWithStepUp(): Promise<void> {
+  await api.cancelRunningCalls()
+  try {
+    await api.deleteAccount()
+  } catch (err) {
+    if (!(await deletedWithoutAnAnswer(err))) {
+      api.resumeRelayCalls()
+      throw err
+    }
+  }
+  deletedHere = true
+  auth.clearAuth()
+  api.requestClearSiteData()
+}
+
 /** Run the operation a step-up was for (the callback page). */
 export async function completeStepUp(purpose: StepUpPurpose | null): Promise<StepUpOutcome> {
   if (purpose === 'pin_reset') {
     await resetPinWithStepUp()
     return { kind: 'pin_reset' }
+  }
+  if (purpose === 'account_delete') {
+    await deleteAccountWithStepUp()
+    return { kind: 'account_deleted' }
   }
   return { kind: 'unsupported', purpose }
 }

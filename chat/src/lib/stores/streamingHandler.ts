@@ -230,7 +230,7 @@ export async function executeStream(params: StreamParams): Promise<StreamResult>
     onUpdate: (extras) => {
       if (chatSwitched()) return
       const s = useMessageGraphStore.getState()
-      if (s.nodes.has(clientId)) s.updateNodeMessage(clientId, { tools: extras.tools, citations: extras.citations, images: extras.images, e2e: extras.e2e })
+      if (s.nodes.has(clientId)) s.updateNodeMessage(clientId, { tools: extras.tools, citations: extras.citations, images: extras.images, e2e: extras.e2e, search_vms: extras.search_vms })
     },
   })
 
@@ -256,6 +256,7 @@ export async function executeStream(params: StreamParams): Promise<StreamResult>
       onCitations: extrasCollector.onCitations,
       onImage: extrasCollector.onImage,
       onE2E: extrasCollector.onE2E,
+      onSearchVm: extrasCollector.onSearchVm,
       onContextStats: (stats) => params.onContextStats?.(stats),
       onChunk: (chunk) => {
         chunkChain = batchChunk(chunk, async (batch) => {

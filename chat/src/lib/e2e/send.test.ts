@@ -14,9 +14,29 @@ const verifier = vi.hoisted(() => ({
 
 vi.mock('./attest-client', () => ({
   verifyListedInstances: vi.fn(async (request: VerifyRequest) => verifier.answer!(request)),
+  verifySearchInstance: vi.fn(),
   evidenceBundle: vi.fn(async () => null),
   stopAttestation: vi.fn(),
 }))
+
+// Web search (lib/websearch): whether a measurement key is "pinned" (the bundle pins none), and the search itself
+// (its own suite is websearch/client.test.ts).
+const search = vi.hoisted(() => ({
+  pinned: false,
+  run: null as null | ((params: { query: string; signal?: AbortSignal }) => Promise<unknown>),
+  queries: [] as string[],
+}))
+vi.mock('../websearch/pin', () => ({ SEARCH_PINS: { measurementKeys: ['test-key'], endpointIds: ['00000000-0000-4000-8000-000000000001'], machineTypes: ['c3-standard-4'] }, searchPinned: () => search.pinned }))
+vi.mock('../websearch/client', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../websearch/client')>()
+  return {
+    ...original,
+    searchWeb: vi.fn(async (params: { query: string; signal?: AbortSignal }) => {
+      search.queries.push(params.query)
+      return search.run!(params)
+    }),
+  }
+})
 
 import * as api from '../api'
 import { auth } from '../auth'
@@ -71,10 +91,12 @@ interface Run {
   images: api.ImageFrame[]
   tools: api.ToolStatusFrame[]
   stats: unknown[]
+  citations: api.CitationSource[]
+  searchVms: unknown[]
 }
 
 async function send(overrides: Partial<api.SendMessageParams> = {}): Promise<Run> {
-  const run: Run = { chunks: [], done: null, error: null, records: [], images: [], tools: [], stats: [] }
+  const run: Run = { chunks: [], done: null, error: null, records: [], images: [], tools: [], stats: [], citations: [], searchVms: [] }
   await api.sendMessage({
     chatId: 'chat-1',
     message: 'hello secret',
@@ -87,6 +109,8 @@ async function send(overrides: Partial<api.SendMessageParams> = {}): Promise<Run
     onE2E: (record) => run.records.push(record),
     onImage: (frame) => run.images.push(frame),
     onToolStatus: (frame) => run.tools.push(frame),
+    onCitations: (sources) => run.citations.push(...sources),
+    onSearchVm: (record) => run.searchVms.push(record),
     onContextStats: (stats) => run.stats.push(stats),
     ...overrides,
   })
@@ -110,6 +134,9 @@ beforeEach(() => {
   auth.updateUser({ id: 'u', chutes_user_id: 'u', chutes_connected: true, has_encryption_pin: true, is_active: true, e2e_inference: true })
   auth.setCsrfToken('csrf')
   verifyAll()
+  search.pinned = false
+  search.run = null
+  search.queries = []
 })
 
 afterEach(() => {
@@ -300,6 +327,107 @@ describe('sendMessage with E2E inference on', () => {
     const image = imageRelay.calls.find((call) => call.path === '/api/chat/e2e/invoke')!
     expect(image.headers).toMatchObject({ 'x-e2e-path': '/generate', 'x-e2e-stream': 'false' })
     expect(image.body).toMatchObject({ prompt: 'a cat', width: 1024, height: 1024 })
+  })
+
+  const searchScript = (query: string, reply = 'Cats sleep a lot.') => (_body: Record<string, unknown>, round: number): Array<Record<string, unknown> | '[DONE]'> => round === 1
+    ? [
+        { choices: [{ index: 0, delta: { content: 'Let me look.', tool_calls: [{ index: 0, id: 's1', function: { name: 'web_search', arguments: JSON.stringify({ query }) } }] }, finish_reason: 'tool_calls' }] },
+        '[DONE]',
+      ]
+    : [{ choices: [{ index: 0, delta: { content: reply }, finish_reason: 'stop' }] }, '[DONE]']
+
+  const offeredTools = (call: { body?: Record<string, unknown> }) =>
+    ((call.body?.tools as Array<{ function: { name: string } }> | undefined) ?? []).map((tool) => tool.function.name)
+
+  it('runs web search in the tool loop: tool status, citations, and the results in the next round', async () => {
+    search.pinned = true
+    auth.updateUser({ ...auth.getUser()!, web_search_enabled: true })
+    const verdict = {
+      endpointId: 'f3d28571-e2df-4862-b45a-d2112267c8c6', instanceId: '5813945712345678901', e2ePubkey: 'k', verified: true, code: 'ok', reason: '',
+      validUntil: Date.now() + 900_000, verifiedAt: Date.parse('2026-12-19T12:00:00Z'), tcbStatus: 'UpToDate',
+      matched: { documentSha256: 'a'.repeat(64), entryIndex: 0, machineType: 'c3-standard-4', imageSha256: 'b'.repeat(64) },
+      measurementKeySha256: 'c'.repeat(64), mrtd: 'd'.repeat(96), rtmr0: 'e'.repeat(96), verifier: 'test',
+    }
+    search.run = async ({ query }) => ({
+      query,
+      results: [{ url: 'https://a.example/cats', title: 'Cats', snippet: 'They sleep.', engine: 'duckduckgo' }],
+      suggestions: ['cats sleep'],
+      instanceId: '5813945712345678901',
+      verdict,
+    })
+    install({ script: searchScript('how long do cats sleep') })
+    const run = await send({ tools: { web_search: true, generate_image: true } })
+    expect(run.error).toBeNull()
+    expect(search.queries).toEqual(['how long do cats sleep'])
+    expect(run.tools).toEqual([
+      { tool: 'web_search', query: 'how long do cats sleep', status: 'running' },
+      { tool: 'web_search', query: 'how long do cats sleep', status: 'done' },
+    ])
+    expect(run.citations).toEqual([{ url: 'https://a.example/cats', title: 'Cats', snippet: 'They sleep.' }])
+    // The VM the query went to, for the reply's record.
+    expect(run.searchVms).toEqual([{
+      endpoint_id: 'f3d28571-e2df-4862-b45a-d2112267c8c6', instance_id: '5813945712345678901', verified_at: '2026-12-19T12:00:00.000Z',
+      document_sha256: 'a'.repeat(64), entry_index: 0, machine_type: 'c3-standard-4', image_sha256: 'b'.repeat(64),
+      measurement_key_sha256: 'c'.repeat(64), mrtd: 'd'.repeat(96), rtmr0: 'e'.repeat(96), tcb: 'UpToDate', verifier: 'test',
+    }])
+    expect(run.done).toBe('Let me look.\n\nCats sleep a lot.')
+    const chat = invokes()
+    expect(chat).toHaveLength(2)
+    expect(offeredTools(chat[0]!)).toEqual(['web_search', 'generate_image'])
+    const system = (chat[0]!.body!.messages as Array<{ role: string; content: string }>)[0]!
+    expect(system.content).toMatch(/- web_search: the user turned web search on/)
+    const tool = (chat[1]!.body!.messages as Array<{ role: string; content: string; name?: string }>).at(-1)!
+    expect(tool).toMatchObject({ role: 'tool', name: 'web_search', tool_call_id: 's1' })
+    expect(JSON.parse(tool.content)).toEqual({
+      query: 'how long do cats sleep',
+      results: [{ url: 'https://a.example/cats', title: 'Cats', snippet: 'They sleep.' }],
+      suggestions: ['cats sleep'],
+    })
+  })
+
+  it('never offers web search without a pinned measurement key or the session’s flag', async () => {
+    search.run = async () => {
+      throw new Error('never called')
+    }
+    for (const [pinned, enabled] of [[false, true], [true, false]] as const) {
+      search.pinned = pinned
+      auth.updateUser({ ...auth.getUser()!, web_search_enabled: enabled })
+      install({ script: searchScript('q') })
+      const run = await send({ tools: { web_search: true } })
+      // Nothing offered: the payload has no tools, and a web_search call the model makes up anyway is not run.
+      expect(offeredTools(invokes()[0]!), `pinned=${pinned} enabled=${enabled}`).toEqual([])
+      expect(run.tools).toEqual([])
+    }
+    expect(search.queries).toEqual([])
+  })
+
+  it('a failed search is a tool error the model reads; Stop aborts a running search', async () => {
+    search.pinned = true
+    auth.updateUser({ ...auth.getUser()!, web_search_enabled: true })
+    const { SearchToolError } = await import('../websearch/client')
+    search.run = async () => {
+      throw new SearchToolError('rate_limited', 'Web search is busy right now. Try again in a moment.')
+    }
+    install({ script: searchScript('q', 'Search is busy.') })
+    const failed = await send({ tools: { web_search: true } })
+    expect(failed.error).toBeNull()
+    expect(failed.tools.at(-1)).toEqual({ tool: 'web_search', query: 'q', status: 'error', kind: 'rate_limited', error: 'Web search is busy right now. Try again in a moment.' })
+    const tool = (invokes()[1]!.body!.messages as Array<{ content: string }>).at(-1)!
+    expect(JSON.parse(tool.content)).toEqual({ error: 'Web search is busy right now. Try again in a moment.' })
+
+    // Stop while the search runs: the search's signal fires (searchWeb aborts its fetch), the reply ends as stopped.
+    let searchSignal: AbortSignal | undefined
+    const controller = new AbortController()
+    search.run = ({ signal }) => new Promise((_, reject) => {
+      searchSignal = signal
+      signal?.addEventListener('abort', () => reject(new DOMException('stopped', 'AbortError')), { once: true })
+      setTimeout(() => controller.abort(), 10)
+    })
+    install({ script: searchScript('q') })
+    const stopped = await send({ tools: { web_search: true }, signal: controller.signal })
+    expect(stopped.error?.kind).toBe('aborted')
+    expect(searchSignal?.aborted).toBe(true)
+    expect(invokes()).toHaveLength(1)
   })
 
   it('never sends a TEE model in plaintext: a TEE model the bundle lacks, or an unreadable catalog, is refused', async () => {

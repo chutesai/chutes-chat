@@ -10,7 +10,7 @@ import * as api from '@/lib/api'
 import { primeDecryptedFile, forgetFile } from '@/lib/file-decryption'
 import { uploadEncryptedFile } from '@/lib/file-upload'
 import { inspectImage } from '@/lib/media'
-import type { Citation, E2ERecord, MessageExtras, MessageImage, ToolRecord } from '@/lib/message-payload'
+import { MAX_SEARCH_VM_RECORDS, type Citation, type E2ERecord, type MessageExtras, type MessageImage, type SearchVmRecord, type ToolRecord } from '@/lib/message-payload'
 import { base64ToBytes } from '@/lib/utils/base64'
 import type { EncryptionCredentials } from '@/lib/utils/encryptionHelper'
 
@@ -22,6 +22,8 @@ export interface ReplyExtrasCollector {
   onImage: (frame: api.ImageFrame) => void
   /** The reply ran end-to-end encrypted: what served it (stored inside the reply's ciphertext). */
   onE2E: (record: E2ERecord) => void
+  /** A web search VM the turn used (one record per VM; stored inside the reply's ciphertext). */
+  onSearchVm: (record: SearchVmRecord) => void
   /** The extras so far (images may still have temporary ids). */
   current: () => MessageExtras
   /** Wait for image uploads; resolves the extras to store (uploaded images only). */
@@ -47,6 +49,7 @@ export function createReplyExtrasCollector(options: {
   let citations: Citation[] = []
   let images: MessageImage[] = []
   let e2e: E2ERecord | null = null
+  let searchVms: SearchVmRecord[] = []
   const uploads: Promise<void>[] = []
   const uploadedIds: string[] = []
   let failures = 0
@@ -57,6 +60,7 @@ export function createReplyExtrasCollector(options: {
     ...(citations.length ? { citations: [...citations] } : {}),
     ...(images.length ? { images: [...images] } : {}),
     ...(e2e ? { e2e: { ...e2e } } : {}),
+    ...(searchVms.length ? { search_vms: searchVms.map((record) => ({ ...record })) } : {}),
   })
   const changed = () => options.onUpdate(snapshot())
 
@@ -139,6 +143,11 @@ export function createReplyExtrasCollector(options: {
     },
     onE2E(record) {
       e2e = record
+      changed()
+    },
+    onSearchVm(record) {
+      // One record per VM: a later search through the same instance replaces its record.
+      searchVms = [...searchVms.filter((item) => item.instance_id !== record.instance_id || item.endpoint_id !== record.endpoint_id), record].slice(-MAX_SEARCH_VM_RECORDS)
       changed()
     },
     current: snapshot,

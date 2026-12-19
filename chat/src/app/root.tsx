@@ -26,9 +26,10 @@ const UnlockPage = React.lazy(() => import('./unlock/page'))
 const SignInPage = React.lazy(() => import('./signin/page'))
 const AuthCallbackPage = React.lazy(() => import('./auth/callback/page'))
 const SharedChatPage = React.lazy(() => import('./s/page'))
+const AccountDeletedPage = React.lazy(() => import('./account-deleted/page'))
 
 /** The page for a path; paths end with a slash, as the static build serves them. */
-export type PageKey = 'home' | 'library' | 'setup-pin' | 'unlock' | 'signin' | 'callback' | 'share' | 'not-found'
+export type PageKey = 'home' | 'library' | 'setup-pin' | 'unlock' | 'signin' | 'callback' | 'account-deleted' | 'share' | 'not-found'
 
 export function pageFor(pathname: string): PageKey {
   const path = pathname.endsWith('/') ? pathname : `${pathname}/`
@@ -39,6 +40,7 @@ export function pageFor(pathname: string): PageKey {
     case '/unlock/': return 'unlock'
     case '/signin/': return 'signin'
     case '/auth/callback/': return 'callback'
+    case '/account-deleted/': return 'account-deleted'
     default: return shareIdFromPath(pathname) ? 'share' : 'not-found'
   }
 }
@@ -63,6 +65,7 @@ function Page({ pathname }: { pathname: string }) {
     case 'unlock': return <UnlockPage />
     case 'signin': return <SignInPage />
     case 'callback': return <AuthCallbackPage />
+    case 'account-deleted': return <AccountDeletedPage />
     case 'share': return <SharedChatPage pathname={pathname} />
     case 'not-found': return <NotFound />
   }

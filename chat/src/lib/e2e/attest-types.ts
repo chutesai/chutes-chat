@@ -71,12 +71,56 @@ export interface InstanceVerdict {
   verifier: string
 }
 
+/** One web search VM instance to verify (lib/websearch): the listing as the relay served it, and the instance. */
+export interface SearchVerifyRequest {
+  /** The validator's listing (`GET /api/chat/search/instances`), byte for byte. */
+  listing: Uint8Array
+  /** The endpoint the listing names (the page read it first). */
+  endpointId: string
+  instanceId: string
+  /** The chat origin (the relay routes live there). */
+  origin: string
+}
+
+/**
+ * A verdict on one search VM's listed key (chutes-attest-web's `verifyVmEndpointInstance`). `code` is its code:
+ * `ok`, `listing_invalid`, `not_listed`, `attest_invalid`, `quote_invalid`, `debug`, `tcb`, `binding`,
+ * `machine_type`, `measurements_unsigned`, `measurements_unmatched`, `unavailable`, `timeout`, or `clock` (in the
+ * package's code type; its VM check never gives it); and `busy` or `too_fast` when the relay refused the evidence for
+ * the service's limit or this user's. `unavailable`, `timeout`, `clock`, `busy` and `too_fast` are "no verdict": asked
+ * again next time; every other code but `ok` is a decided refusal.
+ */
+export interface SearchVerdict {
+  /** The endpoint the listing was read for (a pinned one). */
+  endpointId: string
+  instanceId: string
+  e2ePubkey: string | null
+  verified: boolean
+  code: string
+  /** The rows that failed or could not be decided, one line each. */
+  reason: string
+  /** Encrypt to the key only before this (ms). */
+  validUntil: number | null
+  verifiedAt: number
+  tcbStatus: string | null
+  /** The measurement document and entry the quote matched. */
+  matched: { documentSha256: string; entryIndex: number; machineType: string; imageSha256: string } | null
+  /** SHA-256 of the pinned Ed25519 key that signed the matched document, lower hex. */
+  measurementKeySha256: string | null
+  /** The quote's MRTD and RTMR0, lower hex. */
+  mrtd: string | null
+  rtmr0: string | null
+  verifier: string
+}
+
 export type WorkerMessage =
   | { type: 'verify'; request: VerifyRequest; csrfToken: string | null }
   | { type: 'bundle'; chuteId: string; instanceId: string }
+  | { type: 'verify_search'; request: SearchVerifyRequest }
+  | { type: 'search_bundle'; instanceId: string }
 
 export type WorkerRequest = WorkerMessage & { id: number }
 
 export type WorkerAnswer =
-  | { id: number; ok: true; verdicts?: InstanceVerdict[]; bundle?: unknown }
+  | { id: number; ok: true; verdicts?: InstanceVerdict[]; bundle?: unknown; search?: SearchVerdict }
   | { id: number; ok: false; error: string }

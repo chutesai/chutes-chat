@@ -9,10 +9,34 @@ import {
   hasMessageExtras,
   referencedFileIds,
   sanitizeCitations,
+  sanitizeSearchVmRecords,
 } from './message-payload'
 import { decryptMessageContent, encryptMessageContent, rowToMessage } from './utils/encryptionHelper'
 
 const attachment = { file_id: 'f1', name: 'a.png', mime: 'image/png', size: 123, kind: 'image' as const, width: 10, height: 20 }
+
+const searchVm = { endpoint_id: 'f3d28571-e2df-4862-b45a-d2112267c8c6', instance_id: '5813945712345678901', verified_at: '2026-12-19T12:00:00.000Z', document_sha256: 'a'.repeat(64), entry_index: 0, machine_type: 'c3-standard-4', image_sha256: 'b'.repeat(64), measurement_key_sha256: 'c'.repeat(64), mrtd: 'd'.repeat(96), rtmr0: 'e'.repeat(96), tcb: 'UpToDate', verifier: 'test' }
+
+describe('search VM records', () => {
+  it('round-trip inside the payload and survive extrasOf', () => {
+    const plaintext = encodeMessagePayload('answer', { search_vms: [searchVm] })
+    expect(decodeMessageContent(plaintext)).toEqual({ content: 'answer', search_vms: [searchVm] })
+    expect(hasMessageExtras({ search_vms: [searchVm] })).toBe(true)
+    expect(extrasOf({ search_vms: [searchVm] })).toEqual({ search_vms: [searchVm] })
+  })
+
+  it('keep only well-formed records, at most 8', () => {
+    const { mrtd: _m, rtmr0: _r, measurement_key_sha256: _k, tcb: _t, verifier: _v, ...required } = searchVm
+    expect(sanitizeSearchVmRecords([required])).toEqual([required])
+    const { mrtd: _x, measurement_key_sha256: _y, ...withoutBad } = searchVm
+    expect(sanitizeSearchVmRecords([{ ...searchVm, mrtd: 'short', measurement_key_sha256: 'Z'.repeat(64) }])).toEqual([withoutBad])
+    for (const broken of [{ ...searchVm, document_sha256: 'a' }, { ...searchVm, entry_index: -1 }, { ...searchVm, entry_index: 1.5 }, { ...searchVm, verified_at: 'never' }, { ...searchVm, image_sha256: undefined }, 'text', null]) {
+      expect(sanitizeSearchVmRecords([broken])).toBeUndefined()
+    }
+    expect(sanitizeSearchVmRecords(Array.from({ length: 12 }, () => searchVm))).toHaveLength(8)
+    expect(sanitizeSearchVmRecords('nope')).toBeUndefined()
+  })
+})
 
 describe('decodeMessagePayload', () => {
   it('reads a plain-text message as text only', () => {

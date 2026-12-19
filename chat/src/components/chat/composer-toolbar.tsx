@@ -1,6 +1,7 @@
 import React from 'react'
 import { Globe, ImagePlus } from 'lucide-react'
 import { imageModelKey, type ImageModel } from '@/lib/api'
+import { e2eChuteFor } from '@/lib/e2e/models'
 import { usePreferencesStore } from '@/lib/stores/preferencesStore'
 import type { ModelInfo } from '@/lib/types'
 import { modelSupportsTools } from '@/lib/types'
@@ -32,11 +33,14 @@ function ToolToggle({ label, icon: Icon, pressed, disabled, title, onToggle }: {
 }
 
 /**
- * The composer's tool toggles: web search (only when the backend offers it,
- * `webSearchAvailable`) and image generation, offered to the model only when
- * the catalog says it can call tools; otherwise the toggles are disabled and
- * say why. They belong to the open chat (preferencesStore `toolsByChat`): a
- * new chat starts with both off.
+ * The composer's tool toggles: web search (only when the backend offers it
+ * and this build pins the search VMs' key and endpoint, `webSearchAvailable`)
+ * and image generation, offered to the model only when the catalog says it
+ * can call tools; otherwise the toggles are disabled and say why. Web search
+ * runs in the browser's end-to-end encrypted tool loop (lib/websearch), so
+ * only models that run end-to-end encrypted can use it. The toggles belong to
+ * the open chat (preferencesStore `toolsByChat`): a new chat starts with both
+ * off.
  */
 export function ToolToggles({ model, disabled = false, webSearchAvailable = false }: {
   model: ModelInfo | undefined
@@ -49,15 +53,21 @@ export function ToolToggles({ model, disabled = false, webSearchAvailable = fals
   const name = model?.name || model?.id || 'This model'
   const toolNames = webSearchAvailable ? 'web search, image generation' : 'image generation'
   const unsupportedTitle = `${name} can't use tools (${toolNames}). Pick a model that supports tools.`
+  const searchRuns = supported && Boolean(e2eChuteFor(model?.id))
+  const searchTitle = !supported
+    ? unsupportedTitle
+    : !searchRuns
+      ? `${name} isn't end-to-end encrypted, so it can't use web search. Pick a TEE model.`
+      : webSearch ? 'Web search on: the model may search the web' : 'Let the model search the web'
   return (
     <div role="group" aria-label="Tools" className="flex items-center gap-0.5">
       {webSearchAvailable ? (
         <ToolToggle
           label="Search"
           icon={Globe}
-          pressed={webSearch && supported}
-          disabled={disabled || !supported}
-          title={supported ? (webSearch ? 'Web search on: the model may search the web' : 'Let the model search the web') : unsupportedTitle}
+          pressed={webSearch && searchRuns}
+          disabled={disabled || !searchRuns}
+          title={searchTitle}
           onToggle={() => usePreferencesStore.getState().setChatTools({ webSearchEnabled: !webSearch })}
         />
       ) : null}

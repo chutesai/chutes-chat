@@ -27,6 +27,7 @@ import { auth, type User } from './auth'
 import { deleteStoredDek, loadStoredDek, saveStoredDek, wrappedDekFingerprint } from './dek-store'
 import { EncryptionService, StaleEnrollmentError } from './encryption'
 import type { PinSessionKey } from './session-key'
+import { searchPinned } from './websearch/pin'
 
 export type EncryptionStatus = 'signed_out' | 'needs_pin_setup' | 'locked' | 'standby' | 'ready'
 
@@ -93,11 +94,12 @@ export function sessionUser(session: api.ChatSession): User {
 }
 
 /**
- * Whether to offer the web search tool: only when the backend says so (stored messages keep their citations either
- * way).
+ * Whether to offer the web search tool: only when the backend says so (the session's `web_search_enabled`) and this
+ * build pins the search VMs' measurement key and endpoint (lib/websearch/pins.json; without them no search VM can be
+ * verified). Stored messages keep their citations either way.
  */
 export function webSearchAvailable(user: Pick<User, 'web_search_enabled'> | null | undefined): boolean {
-  return user?.web_search_enabled === true
+  return user?.web_search_enabled === true && searchPinned()
 }
 
 export async function bootstrapEncryption(options: BootstrapOptions = {}): Promise<BootstrapResult> {

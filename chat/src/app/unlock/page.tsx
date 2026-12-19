@@ -5,6 +5,7 @@ import { routeForStatus } from '@/lib/encryption-bootstrap'
 import { pinKdfFromResponse } from '@/lib/pin-kdf'
 import { verifyPinZeroKnowledge } from '@/lib/session-key'
 import { beginStepUp, resetPinWithStepUp } from '@/lib/step-up'
+import { DeleteAccountButton } from '@/components/delete-account'
 import { useEncryption } from '@/components/encryption-provider'
 import { StatusGate } from '@/components/status-gate'
 import { Button, Card, ErrorText, Notice, Spinner, TextInput } from '@/components/ui'
@@ -123,6 +124,9 @@ function UnlockForm() {
         <Button variant="danger-link" onClick={handleReset} disabled={isVerifying || isResetting}>
           {isResetting ? 'Resetting…' : 'Forgot PIN?'}
         </Button>
+      </div>
+      <div className="flex justify-end">
+        <DeleteAccountButton disabled={isVerifying || isResetting} />
       </div>
     </Card>
   )

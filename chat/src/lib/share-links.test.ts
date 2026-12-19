@@ -97,6 +97,12 @@ async function ownerChat() {
   const a1 = await storeOwnerMessage(chat.id, 'assistant', `<think>reasoning</think>${MARK.reply}`, u1, {
     images: [{ file_id: generated.file_id, prompt: 'a lighthouse', model: 'z-image-turbo', edit_of: attachment.file_id }],
     citations: [{ url: 'https://example.com', title: 'Example' }],
+    // What the owner's browser verified for this reply: the share carries it, an imported copy does not.
+    e2e: { protocol: 'v1', level: 'vm', chute_id: 'chute-1', instance_id: 'inst-1', verified_at: '2026-12-01T10:00:01.000Z' },
+    search_vms: [{
+      endpoint_id: 'f3d28571-e2df-4862-b45a-d2112267c8c6', instance_id: '5813945712345678901', verified_at: '2026-12-01T10:00:01.000Z',
+      document_sha256: 'a'.repeat(64), entry_index: 0, machine_type: 'c3-standard-4', image_sha256: 'b'.repeat(64),
+    }],
   }, [generated.file_id], '2026-12-01T10:00:01.000Z')
   const a1b = await storeOwnerMessage(chat.id, 'assistant', MARK.branch, u1, {}, [], '2026-12-01T10:00:02.000Z')
   const u2 = await storeOwnerMessage(chat.id, 'user', MARK.later, a1, {}, [], '2026-12-01T10:00:03.000Z')
@@ -337,6 +343,11 @@ describe('continue in your account', () => {
     expect(u1.attachments![1].file_id).toBe(c.doomed.file_id)
     expect(a1.images![0].file_id).not.toBe(c.generated.file_id)
     expect(a1.images![0].edit_of).toBe(newAttachment.file_id)
+    // The sharer's verification records stay in the share, not in the importer's copy.
+    expect(view.snapshot.nodes.find((n) => n.payload.text.includes(MARK.reply))!.payload).toMatchObject({ e2e: expect.any(Object), search_vms: [expect.any(Object)] })
+    expect(a1.e2e).toBeUndefined()
+    expect(a1.search_vms).toBeUndefined()
+    expect(a1.citations).toEqual([{ url: 'https://example.com', title: 'Example' }])
 
     // The copied blob decrypts with the viewer's key to the original bytes.
     const record = await api.getFile(newAttachment.file_id)

@@ -7,7 +7,8 @@
  *   `chat_template_kwargs`, system messages normalized), sealed to a verified instance (transport.ts);
  * - the stream normalized (reasoning as `<think>`, closed only on real content; tool-call fragments accumulated by
  *   index; an in-band error is a generation error);
- * - the tool loop: image generation on the E2E transport; web search stays off;
+ * - the tool loop: image generation on the E2E transport, and web search through the search VM endpoint, sealed
+ *   with E2E v2 to a VM this browser verified (lib/websearch);
  * - titles and image mode.
  *
  * `sendMessageE2E` keeps `api.sendMessage`'s contract (the same callbacks, never throws), so the stores call either
@@ -16,7 +17,8 @@
  */
 
 import * as api from '../api'
-import type { E2ERecord } from '../message-payload'
+import { auth } from '../auth'
+import { sanitizeCitations, type E2ERecord } from '../message-payload'
 import type { ModelInfo } from '../types'
 import { modelSupportsTools } from '../types'
 import {
@@ -51,6 +53,7 @@ import { served } from './served'
 import { bufferedRepliesEnabled } from './strict'
 import { E2ECallError, e2eCall, type E2EErrorKind } from './transport'
 import { synthesizeEvents } from './v1-stream'
+import { searchPinned } from '../websearch/pin'
 
 // ---------------------------------------------------------------------------
 // Records and errors
@@ -341,14 +344,38 @@ export const GENERATE_IMAGE_TOOL = {
   },
 }
 
+export const WEB_SEARCH_TOOL = {
+  type: 'function',
+  function: {
+    name: 'web_search',
+    description: 'Search the web for current information. Use it for recent events, facts you are not sure about, or when the user asks you to look something up.',
+    parameters: {
+      type: 'object',
+      properties: { query: { type: 'string', description: 'The search query' } },
+      required: ['query'],
+    },
+  },
+}
+
 export interface ToolSettings {
+  webSearch?: boolean
   generateImage: boolean
   imageModel?: string
   imageEditModel?: string
 }
 
+/** The tool definitions offered this turn: web search first, then image generation. */
+export function toolDefinitions(settings: ToolSettings): unknown[] {
+  return [...(settings.webSearch ? [WEB_SEARCH_TOOL] : []), ...(settings.generateImage ? [GENERATE_IMAGE_TOOL] : [])]
+}
+
 export function toolSystemNote(settings: ToolSettings): string {
   const lines = ['You have tools for this message. Call one only when the request needs it.']
+  if (settings.webSearch) {
+    lines.push(
+      "- web_search: the user turned web search on, so search for anything current or factual you aren't sure about. Base your answer on the results and link the sources you use.",
+    )
+  }
   if (settings.generateImage) {
     lines.push(
       '- generate_image: the user turned image generation on. To change an image that is already in the conversation, pass its handle in input_images. Once an image is generated the user already sees it: reply with at most one short sentence, and never mention image handles.',
@@ -721,9 +748,13 @@ export async function sendMessageE2E(params: api.SendMessageParams, chuteId: str
     params.onContextStats?.(prepared.contextStats)
     params.onStart?.(undefined)
 
+    // Web search only when the session offers it and this build pins the search VMs' measurement key (searchPinned):
+    // without a pinned key no VM can be verified, so the tool is never offered.
+    const webSearch = Boolean(params.tools?.web_search) && auth.getUser()?.web_search_enabled === true && searchPinned()
+    const generateImage = Boolean(params.tools?.generate_image)
     const tools: ToolSettings | null =
-      params.tools?.generate_image && !isContinue && modelSupportsTools(info)
-        ? { generateImage: true, imageModel: params.tools.image_model, imageEditModel: params.tools.image_edit_model }
+      (webSearch || generateImage) && !isContinue && modelSupportsTools(info)
+        ? { webSearch, generateImage, imageModel: params.tools?.image_model, imageEditModel: params.tools?.image_edit_model }
         : null
     let messages = prepared.messages
     let handles: Record<string, ImageHandle> = {}
@@ -770,7 +801,7 @@ export async function sendMessageE2E(params: api.SendMessageParams, chuteId: str
         maxTokens: prepared.effectiveMaxTokens,
         sampling,
         enableThinking: params.enableThinking,
-        tools: tools ? [GENERATE_IMAGE_TOOL] : undefined,
+        tools: tools ? toolDefinitions(tools) : undefined,
         toolChoice: tools && rounds >= MAX_TOOL_ROUNDS ? 'none' : undefined,
         continueFinalMessage: isContinue,
       })
@@ -797,7 +828,11 @@ export async function sendMessageE2E(params: api.SendMessageParams, chuteId: str
           conversation.push(toolMessage(call.id, name, { error: 'Invalid tool arguments (expected a JSON object).' }))
           continue
         }
-        if (name !== 'generate_image') {
+        if (name === 'web_search' && tools.webSearch) {
+          conversation.push(await runWebSearchTool(call.id, args, params, controller.signal))
+          continue
+        }
+        if (name !== 'generate_image' || !tools.generateImage) {
           conversation.push(toolMessage(call.id, name, { error: `Unknown tool: ${name}` }))
           continue
         }
@@ -821,6 +856,38 @@ export async function sendMessageE2E(params: api.SendMessageParams, chuteId: str
     finish(() => params.onError(message, kind as api.SseErrorKind, partial))
   } finally {
     params.signal?.removeEventListener('abort', stop)
+  }
+}
+
+/**
+ * One `web_search` call, end to end encrypted to a verified search VM (lib/websearch):
+ * `tool_status` running, then `citations` and done, or error with a fixed sentence (the model gets it as `{"error"}`).
+ * Stop aborts the search.
+ */
+async function runWebSearchTool(callId: string, args: Record<string, unknown>, params: api.SendMessageParams, signal: AbortSignal): Promise<ChatMessage> {
+  const { searchQuery, searchRecordOf, searchWeb, SearchToolError } = await import('../websearch/client')
+  const query = searchQuery(args.query)
+  if (!query) {
+    const message = 'The search query was empty.'
+    params.onToolStatus?.({ tool: 'web_search', query, status: 'error', kind: 'tool_failed', error: message })
+    return toolMessage(callId, 'web_search', { error: message })
+  }
+  params.onToolStatus?.({ tool: 'web_search', query, status: 'running' })
+  try {
+    const answer = await searchWeb({ query, signal, chatId: params.chatId })
+    // The VM the query went to, stored with the reply (inside its ciphertext) for the verification drawer.
+    const record = searchRecordOf(answer.verdict)
+    if (record) params.onSearchVm?.(record)
+    const sources = answer.results.map(({ url, title, snippet }) => ({ url, title, snippet }))
+    params.onCitations?.(sanitizeCitations(sources) ?? [])
+    params.onToolStatus?.({ tool: 'web_search', query, status: 'done' })
+    return toolMessage(callId, 'web_search', { query, results: sources, ...(answer.suggestions.length ? { suggestions: answer.suggestions } : {}) })
+  } catch (error) {
+    if (isAbort(error, signal)) throw error
+    const kind = error instanceof SearchToolError ? error.kind : 'tool_failed'
+    const message = error instanceof SearchToolError ? error.message : 'Web search failed. Try again.'
+    params.onToolStatus?.({ tool: 'web_search', query, status: 'error', kind, error: message })
+    return toolMessage(callId, 'web_search', { error: message })
   }
 }
 

@@ -22,6 +22,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   getPinVerifyData: vi.fn(),
   testStepUp: vi.fn(),
   resetEncryptionPin: vi.fn(),
+  deleteAccount: vi.fn(),
+  requestClearSiteData: vi.fn(),
 }))
 
 import * as api from '@/lib/api'
@@ -85,5 +87,21 @@ describe('UnlockPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Forgot PIN?' }))
     expect(api.testStepUp).not.toHaveBeenCalled()
     expect(api.resetEncryptionPin).not.toHaveBeenCalled()
+  })
+
+  it('offers "Delete chat account" to a locked account, without the PIN', async () => {
+    vi.mocked(api.testStepUp).mockResolvedValue()
+    vi.mocked(api.deleteAccount).mockResolvedValue({ success: true, message: 'Chat account deleted.' })
+    render(<UnlockPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete chat account' }))
+    expect(screen.getByText('Your Chutes account and balance are not affected.')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('delete-account-confirm'))
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/account-deleted/'))
+    expect(api.testStepUp).toHaveBeenCalledWith('account_delete')
+    expect(api.deleteAccount).toHaveBeenCalledTimes(1)
+    expect(api.getPinVerifyData).not.toHaveBeenCalled()
+    expect(api.resetEncryptionPin).not.toHaveBeenCalled()
+    expect(auth.getUser()).toBeNull()
   })
 })

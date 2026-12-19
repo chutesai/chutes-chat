@@ -8,9 +8,12 @@ afterEach(() => cleanup())
 const flux = { id: 'img/flux', name: 'FLUX', kind: 'generate' as const }
 const editor = { id: 'img/edit', name: 'Qwen Edit', kind: 'edit' as const }
 
+// A model the chat runs end-to-end encrypted (lib/e2e/models.ts): web search runs only in that tool loop.
+const TEE = { id: 'Qwen/Qwen3.6-27B-TEE', supported_features: ['tools'] }
+
 describe('ToolToggles', () => {
   it('turns tools on for a tool-capable model', () => {
-    render(<ToolToggles model={{ id: 'm', supported_features: ['tools'] }} webSearchAvailable />)
+    render(<ToolToggles model={TEE} webSearchAvailable />)
     const search = screen.getByRole('button', { name: 'Search' })
     expect(search).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(search)
@@ -36,8 +39,18 @@ describe('ToolToggles', () => {
     expect(screen.getByRole('button', { name: 'Image tool' })).toBeEnabled()
     rerender(<ToolToggles model={{ id: 'plain', name: 'Plain' }} />)
     expect(screen.getByRole('button', { name: 'Image tool' }).getAttribute('title')).toBe("Plain can't use tools (image generation). Pick a model that supports tools.")
-    rerender(<ToolToggles model={{ id: 'm', supported_features: ['tools'] }} webSearchAvailable />)
+    rerender(<ToolToggles model={TEE} webSearchAvailable />)
     expect(screen.getByRole('button', { name: 'Search' })).toBeEnabled()
+  })
+
+  it('offers web search only to a model that runs end-to-end encrypted', () => {
+    usePreferencesStore.getState().set({ webSearchEnabled: true })
+    render(<ToolToggles model={{ id: 'other/model', name: 'Other', supported_features: ['tools'] }} webSearchAvailable />)
+    const search = screen.getByRole('button', { name: 'Search' })
+    expect(search).toBeDisabled()
+    expect(search).toHaveAttribute('aria-pressed', 'false')
+    expect(search.getAttribute('title')).toBe("Other isn't end-to-end encrypted, so it can't use web search. Pick a TEE model.")
+    expect(screen.getByRole('button', { name: 'Image tool' })).toBeEnabled()
   })
 })
 

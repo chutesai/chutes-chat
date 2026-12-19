@@ -15,6 +15,7 @@ import { saveCustomInstructions, savePlainUserSettings, useUserSettingsStore } f
 import { MAX_SYSTEM_PROMPT_SECTION_CHARS } from '@/lib/system-prompt'
 import { SAMPLING_PARAM_KEYS, buildPresetFromParams, describeSamplingParams, type SamplingParamKey } from '@/lib/utils/modelPresets'
 import { ModelSelect } from '@/components/ui/model-select'
+import { DeleteAccountButton } from '@/components/delete-account'
 import { useDialogs } from '@/components/dialogs'
 import { Select, SmallButton, Switch, cn, fieldClass } from '@/components/ui'
 import { SharedLinksList } from '../share/shared-links-list'
@@ -121,6 +122,9 @@ export function ChatSettingsPanel({ open, onClose, creds, initialTab }: {
             : tab === 'instructions' ? <InstructionsTab creds={creds} />
               : tab === 'sharing' ? <SharingTab creds={creds} />
                 : <AppearanceTab />}
+        </div>
+        <div className="shrink-0 border-t border-border px-5 py-3" data-testid="settings-account">
+          <DeleteAccountButton />
         </div>
       </div>
     </div>,

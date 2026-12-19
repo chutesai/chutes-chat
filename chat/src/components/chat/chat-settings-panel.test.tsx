@@ -127,6 +127,53 @@ describe('ChatSettingsPanel instructions', () => {
   })
 })
 
+describe('ChatSettingsPanel account', () => {
+  it('has "Delete chat account" at the bottom of every tab, which asks before anything happens', () => {
+    renderPanel()
+    for (const tab of ['AI', 'Instructions', 'Appearance', 'Shared links']) {
+      fireEvent.click(screen.getByRole('tab', { name: tab }))
+      const footer = screen.getByTestId('settings-account')
+      expect(within(footer).getByRole('button', { name: 'Delete chat account' })).toBeInTheDocument()
+      // After the tab's own content.
+      expect(screen.getByRole('tabpanel').compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+    fireEvent.click(within(screen.getByTestId('settings-account')).getByRole('button', { name: 'Delete chat account' }))
+    const dialog = within(screen.getByTestId('delete-account-dialog'))
+    expect(dialog.getByText('This deletes your chats, files, shared links, settings and PIN. It cannot be undone.')).toBeInTheDocument()
+    expect(dialog.getByText('Your Chutes account and balance are not affected.')).toBeInTheDocument()
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByTestId('delete-account-dialog')).not.toBeInTheDocument()
+  })
+
+  it('Escape in the delete dialog closes the dialog and leaves the panel open', () => {
+    const onClose = vi.fn()
+    renderPanel({ onClose })
+    fireEvent.click(within(screen.getByTestId('settings-account')).getByRole('button', { name: 'Delete chat account' }))
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.queryByTestId('delete-account-dialog')).not.toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+    // With the dialog gone, Escape is the panel's again.
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('Escape closes neither the delete dialog nor the panel once the deletion is confirmed', async () => {
+    let stopped!: () => void
+    vi.spyOn(api, 'cancelRunningCalls').mockReturnValueOnce(new Promise<void>((resolve) => { stopped = resolve }))
+    const onClose = vi.fn()
+    renderPanel({ onClose })
+    fireEvent.click(within(screen.getByTestId('settings-account')).getByRole('button', { name: 'Delete chat account' }))
+    fireEvent.click(screen.getByTestId('delete-account-confirm'))
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.getByTestId('delete-account-dialog')).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+    // Let the confirmation go on to a refusal, so nothing is left running.
+    vi.spyOn(api, 'startStepUp').mockRejectedValueOnce(new Error('refused'))
+    await act(async () => { stopped() })
+    expect(await screen.findByRole('alert')).toHaveTextContent('refused')
+  })
+})
+
 describe('ChatSettingsPanel appearance', () => {
   it('saves the theme with the rest of the appearance settings', () => {
     renderPanel({ initialTab: 'appearance' })

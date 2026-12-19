@@ -167,7 +167,9 @@ export async function importSharedChat({ snapshot, files, creds, onProgress }: I
     let lastStored: string | null = null
     for (const [index, node] of ordered.entries()) {
       const payload = remapPayloadFiles(node.payload, copies)
-      const { v: _v, text, ...extras } = payload
+      // The sharer's verification records (the reply's instance and its search VMs) describe what the sharer's browser
+      // checked; the copy is the importer's, so it carries none and its replies show no verification.
+      const { v: _v, text, e2e: _e2e, search_vms: _searchVms, ...extras } = payload
       const imported = extras.imported ?? (Number.isNaN(Date.parse(node.created_at)) ? undefined : { created_at: node.created_at })
       const clientId = crypto.randomUUID()
       const encrypted = await encryptMessageContent(

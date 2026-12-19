@@ -18,6 +18,14 @@ export const PIN_SET = `${API_BASE}/encryption-pin/set`
 export const PIN_RESET = `${API_BASE}/encryption-pin/reset`
 export const PIN_VERIFY_DATA = `${API_BASE}/encryption-pin/verify-data`
 
+/**
+ * `POST {confirm: true}` (a chat write that spends this session's `account_delete` step-up): deletes the chat account
+ * with everything the chat stores for it, and ends its sessions. The Chutes account stays.
+ */
+export const ACCOUNT_DELETE = `${API_BASE}/account/delete`
+/** Where the browser goes once the chat account is deleted. */
+export const ACCOUNT_DELETED_PAGE = '/account-deleted/'
+
 /** Test mode (development and test backends with CHAT_ENABLE_TEST_LOGIN=true only; 404 elsewhere). */
 export const TEST_LOGIN = `${API_BASE}/test/login`
 export const TEST_STEP_UP = `${API_BASE}/test/step-up`
@@ -66,3 +74,15 @@ export const E2E_BASE = `${API_BASE}/e2e`
 export const e2eInstancesPath = (chuteId: string) => `${E2E_BASE}/instances/${encodeURIComponent(chuteId)}`
 /** `POST`: one sealed E2E v1 call, relayed byte for byte. */
 export const E2E_INVOKE = `${E2E_BASE}/invoke`
+
+/**
+ * The web search relay: the search VM endpoint (SearXNG in Intel TDX VMs), reached through our backend, which adds the
+ * endpoint's key and sees only the listing, the VM's public evidence and ciphertext. 404 unless the session says `web_search_enabled`.
+ */
+export const SEARCH_BASE = `${API_BASE}/search`
+/** `GET`: the endpoint's listing (instances, their ML-KEM keys and single-use nonces, the signed measurement documents). */
+export const SEARCH_INSTANCES = `${SEARCH_BASE}/instances`
+/** `GET ?instance_id=&nonce=<64 hex>`: the VM's `/attest` answer for the browser's nonce. */
+export const SEARCH_EVIDENCE = `${SEARCH_BASE}/evidence`
+/** `POST`: one sealed E2E v2 search (`X-Instance-Id`, `X-E2E-Nonce`, `X-E2E-Path: /v1/search`). */
+export const SEARCH_E2E = `${SEARCH_BASE}/e2e`

@@ -30,6 +30,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   getSession: vi.fn(),
   resetEncryptionPin: vi.fn(),
+  deleteAccount: vi.fn(),
+  requestClearSiteData: vi.fn(),
 }))
 
 describe('Sign in with Chutes callback', () => {
@@ -135,5 +137,63 @@ describe('Sign in with Chutes callback', () => {
     render(<AuthCallbackPage />)
     expect(await screen.findByText(/encryption setup failed/)).toBeInTheDocument()
     expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('finishes an account deletion this browser started and shows the deleted page', async () => {
+    auth.updateUser({ id: 'u1', chutes_user_id: 'c1' } as never)
+    rememberStepUpPurpose('account_delete')
+    vi.mocked(api.deleteAccount).mockResolvedValue({ success: true, message: 'Chat account deleted.' })
+    searchParams = new URLSearchParams({ step_up: 'account_delete' })
+    render(<AuthCallbackPage />)
+
+    expect(screen.getByText('Deleting your chat account…')).toBeInTheDocument()
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/account-deleted/'))
+    expect(api.deleteAccount).toHaveBeenCalledTimes(1)
+    expect(auth.getUser()).toBeNull()
+    expect(api.requestClearSiteData).toHaveBeenCalledTimes(1)
+    // No session read follows: the browser is signed out.
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('says so when the deletion is refused, and keeps the session', async () => {
+    auth.updateUser({ id: 'u1', chutes_user_id: 'c1' } as never)
+    rememberStepUpPurpose('account_delete')
+    vi.mocked(api.deleteAccount).mockRejectedValue(new api.ApiError('Your chat account could not be deleted right now. Try again.', 503))
+    searchParams = new URLSearchParams({ step_up: 'account_delete' })
+    render(<AuthCallbackPage />)
+
+    expect(await screen.findByRole('heading', { name: 'Your chat account was not deleted' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Your chat account could not be deleted right now. Try again.')
+    expect(screen.getByRole('link', { name: 'Back to Chutes Chat' })).toHaveAttribute('href', '/')
+    expect(auth.getUser()).not.toBeNull()
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('says the account was not deleted when Chutes refuses the confirmation', async () => {
+    auth.updateUser({ id: 'u1', chutes_user_id: 'c1' } as never)
+    rememberStepUpPurpose('account_delete')
+    searchParams = new URLSearchParams({ step_up: 'account_delete', error: 'other_account' })
+    render(<AuthCallbackPage />)
+    expect(await screen.findByRole('heading', { name: 'Your chat account was not deleted' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(/signed in a different account/)
+    expect(api.deleteAccount).not.toHaveBeenCalled()
+    expect(localStorage.getItem('chutes_chat_step_up_purpose')).toBeNull()
+    expect(auth.getUser()).not.toBeNull()
+  })
+
+  it('deletes nothing for a ?step_up=account_delete link this browser did not start', async () => {
+    searchParams = new URLSearchParams({ step_up: 'account_delete' })
+    render(<AuthCallbackPage />)
+    expect(await screen.findByText(/nothing to confirm/)).toBeInTheDocument()
+    expect(api.deleteAccount).not.toHaveBeenCalled()
+  })
+
+  it('deletes nothing when the step-up was started for a PIN reset', async () => {
+    rememberStepUpPurpose('pin_reset')
+    searchParams = new URLSearchParams({ step_up: 'account_delete' })
+    render(<AuthCallbackPage />)
+    expect(await screen.findByText(/nothing to confirm/)).toBeInTheDocument()
+    expect(api.deleteAccount).not.toHaveBeenCalled()
+    expect(api.resetEncryptionPin).not.toHaveBeenCalled()
   })
 })

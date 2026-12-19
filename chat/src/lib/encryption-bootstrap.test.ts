@@ -33,6 +33,10 @@ vi.mock('@/lib/api', async (importOriginal) => {
   }
 })
 
+// Whether this build pins the search VMs' measurement key (the bundle pins none yet; tests choose).
+const searchPin = vi.hoisted(() => ({ pinned: false }))
+vi.mock('./websearch/pin', () => ({ SEARCH_PINS: { measurementKeys: [], endpointIds: [], machineTypes: ['c3-standard-4'] }, searchPinned: () => searchPin.pinned }))
+
 import * as api from './api'
 import { auth } from './auth'
 import { _resetDekStoreForTests, clearStoredDeks, loadStoredDek, saveStoredDek } from './dek-store'
@@ -127,13 +131,17 @@ describe('bootstrapEncryption', () => {
     await expect(bootstrapEncryption()).rejects.toThrow(/no account/)
   })
 
-  it('offers web search only when the session says the backend has it', async () => {
-    for (const [flag, expected] of [[undefined, false], [false, false], [true, true]] as const) {
-      signIn(flag === undefined ? {} : { web_search_enabled: flag })
-      const { user } = await bootstrapEncryption()
-      expect(user?.web_search_enabled, String(flag)).toBe(expected)
-      expect(webSearchAvailable(user), String(flag)).toBe(expected)
+  it('offers web search only when the session says the backend has it and the bundle pins the search VMs’ key', async () => {
+    for (const pinned of [false, true]) {
+      searchPin.pinned = pinned
+      for (const [flag, expected] of [[undefined, false], [false, false], [true, true]] as const) {
+        signIn(flag === undefined ? {} : { web_search_enabled: flag })
+        const { user } = await bootstrapEncryption()
+        expect(user?.web_search_enabled, String(flag)).toBe(expected)
+        expect(webSearchAvailable(user), `${flag} pinned=${pinned}`).toBe(expected && pinned)
+      }
     }
+    searchPin.pinned = false
     expect(webSearchAvailable(null)).toBe(false)
   })
 

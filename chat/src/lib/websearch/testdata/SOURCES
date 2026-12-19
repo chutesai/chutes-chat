@@ -1,0 +1,6 @@
+# The web search client's test vectors (lib/websearch), copied byte for byte from the repositories that define them.
+# Each line: the file's sha256 (its line in the upstream spec/vectors/SHA256SUMS), the file, the upstream repository at
+# the commit it was copied from, and its path there. v2.test.ts and vm-attest.test.ts check every sha256.
+8a234e285d67aaaca148a029333b1c78a419ca300b1db6b7ef79b25b4e56cbe9  e2e_v2.json  chutesai/chutes-vm-endpoint-gate@bae3f14792fff646c4930d2187abf15984895133  spec/vectors/e2e_v2.json
+91ea942100f8abed45b5c6099f8989a25c66f4ff5a6acf1c1bf7573c298b707b  measurements.json  chutesai/chutes-tdx-measure@b8fc8a666d13a7bec28ea55932a0d0f5f3678373  spec/vectors/measurements.json
+f365e6ef987d1c87e8a5e95622173a7b9508a595c9930364ff715027c6a06426  quote.json  chutesai/chutes-tdx-measure@b8fc8a666d13a7bec28ea55932a0d0f5f3678373  spec/vectors/quote.json

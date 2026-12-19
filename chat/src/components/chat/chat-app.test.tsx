@@ -19,6 +19,9 @@ const USER = {
   web_search_enabled: true as boolean,
 }
 
+// This build "pins" a search VM measurement key (the bundle pins none yet): the session's flag decides.
+vi.mock('@/lib/websearch/pin', () => ({ SEARCH_PINS: { measurementKeys: ['test-key'], endpointIds: ['00000000-0000-4000-8000-000000000001'], machineTypes: ['c3-standard-4'] }, searchPinned: () => true }))
+
 vi.mock('@/components/encryption-provider', () => ({
   useEncryption: () => ({ user: USER, readyEpoch: 1, status: 'ready', signOut: vi.fn() }),
 }))
@@ -257,6 +260,11 @@ describe('ChatApp', () => {
   it('keeps the tool toggles per chat: a new chat starts with them off', async () => {
     const toolModels = MODELS.map((m) => ({ ...m, supported_features: ['tools'] }))
     vi.mocked(api.getAvailableModels).mockResolvedValue(toolModels)
+    // Web search runs only with a model that runs end-to-end encrypted: chat-1 uses one here.
+    vi.mocked(api.getChat).mockResolvedValue({
+      id: 'chat-1', title_encrypted: 'title-ct', title_iv: 'iv', title_enc_version: 3,
+      model_settings: { model: 'Qwen/Qwen3.6-27B-TEE' }, active_message_id: 'a1',
+    })
     vi.mocked(api.createChat).mockResolvedValue({ id: 'chat-new', model_settings: { model: 'Qwen/Qwen3.6-27B-TEE' } })
     window.history.replaceState(null, '', '/?c=chat-1')
     renderApp()
