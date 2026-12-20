@@ -7,6 +7,10 @@
  * Invariants: the user message is stored before `/send`; an assistant reply
  * waits for its parent's server id; rerolls use `parent_message_id`; partial
  * replies are kept on failure; every write carries `enc_version` 3.
+ *
+ * An incognito chat (lib/incognito.ts) runs every operation on the graph
+ * alone: nothing is encrypted, stored, activated, deleted or fetched on the
+ * server, and its tree is always whole in memory.
  */
 
 import * as api from '@/lib/api'
@@ -37,7 +41,6 @@ import { base64ToBytes } from '@/lib/utils/base64'
 import { useImageGenerationStore } from './imageGenerationStore'
 import { emitMessagesDeleted } from '@/lib/search/search-events'
 import {
-  compareByTimestamp,
   findLeaf,
   findNewestLeaf,
   findNewestRootLeaf,
@@ -46,6 +49,7 @@ import {
   hasLoadedDescendant,
 } from '@/lib/utils/messageGraph'
 import { MAX_REQUESTS_PER_MODEL, MAX_TOTAL_REQUESTS } from '@/lib/hooks/useMultiModel'
+import { isIncognitoChatId } from '@/lib/incognito'
 import { cachedSummaryWipeGuard, clearCachedSummaryIfAffected, collectDescendantMessageIds } from './cachedSummaryState'
 import {
   decryptChatTitle,
@@ -69,6 +73,8 @@ import {
   executeStream,
   finalizeMultiModelUI,
   finalizeStreamedNode,
+  incognitoChatSettings,
+  recountBranchFlagsUnder,
   type ContinueMode,
 } from './streamingHandler'
 import { useUserSettingsStore } from './userSettingsStore'
@@ -181,6 +187,13 @@ function _flagSiblings(messageId: string) {
   for (const sid of getSiblingIds(s.nodes, messageId)) {
     if (sid !== messageId) s.updateNodeMessage(sid, { has_siblings: true })
   }
+}
+
+/** An incognito chat's message, added to the graph as kept (it has no other copy), with its branch's flags. */
+function _addLocalMessage(message: Message, parentId: string | null): void {
+  const s = useMessageGraphStore.getState()
+  s.addNode(message, parentId && s.nodes.has(parentId) ? parentId : null, 'stored')
+  recountBranchFlagsUnder(useMessageGraphStore.getState().nodes.get(message.id)?.parentId ?? null)
 }
 
 function _modelInfo(modelId: string): (Pick<ModelInfo, 'id'> & Partial<ModelInfo>) | undefined {
@@ -304,12 +317,18 @@ async function _createAndStoreUserMessage(opts: {
     parent_message_id: parentId ?? undefined,
   }
 
-  store.addNode(userMessage, parentId ?? null, 'pending')
+  // An incognito chat keeps the message in the graph only: it is "stored" as soon as it is there.
+  const incognito = isIncognitoChatId(chatId)
+  store.addNode(userMessage, parentId ?? null, incognito ? 'stored' : 'pending')
   store.setActiveLeaf(userMessageId)
   const postAdd = useMessageGraphStore.getState()
   if (postAdd.chatId !== chatId) {
     if (postAdd.nodes.has(userMessageId)) postAdd.removeNode(userMessageId, false)
     return null
+  }
+  if (incognito) {
+    recountBranchFlagsUnder(parentId ?? null)
+    return { userMessageId, userStorePromise: Promise.resolve({ id: userMessageId }), storedId: userMessageId }
   }
 
   const userStorePromise = (async () => {
@@ -457,7 +476,7 @@ export async function loadChat(
   summaryNotWiped: () => boolean = cachedSummaryWipeGuard(chatId),
 ): Promise<void> {
   const creds = deps().getCredentials()
-  if (!creds) return
+  if (!creds || isIncognitoChatId(chatId)) return
 
   const loadTask = useMessageGraphStore.getState().beginChatLoadTask(chatId)
   let fetched: { messages: Message[]; serverActiveId: string | null }
@@ -510,6 +529,8 @@ export async function loadChat(
 
 /** Re-fetch and rebuild the graph without resetting context. */
 async function refreshMessages(chatId: string, expectedTaskId?: number): Promise<void> {
+  // An incognito chat's graph is its only copy.
+  if (isIncognitoChatId(chatId)) return
   const store = useMessageGraphStore.getState()
   if (store.chatId !== chatId || (expectedTaskId !== undefined && store.loadTask.taskId !== expectedTaskId)) return
   const creds = deps().getCredentials()
@@ -892,6 +913,7 @@ async function _sendMultiModelMessage(
       enableThinking,
       cachedSummary,
       systemPrompt,
+      chatSettings: incognitoChatSettings(chatId),
       signal: controller.signal,
       onE2E: (record) => e2eRecords.set(modelConfig.streamId, record),
       onContextStats: (stats) => {
@@ -962,6 +984,22 @@ async function _sendMultiModelMessage(
     try {
       const clientId = crypto.randomUUID()
       const record = e2eRecords.get(modelConfig.streamId)
+      if (isIncognitoChatId(chatId)) {
+        if (chatSwitched()) return
+        _addLocalMessage({
+          id: clientId,
+          chatId,
+          content,
+          sender: 'assistant',
+          timestamp: new Date(Date.now() + modelIndex).toISOString(),
+          model: modelConfig.modelId,
+          parent_message_id: userStoredId,
+          context_event: pendingContextEvent,
+          ...(record ? { e2e: record } : {}),
+        }, userStoredId)
+        streamMessageIds.set(modelConfig.streamId, clientId)
+        return
+      }
       const encrypted = await encryptMessageContent(content, record ? { e2e: record } : undefined, creds, { chatId, messageId: clientId })
       const result = await api.storeMessage({
         chatId,
@@ -1048,7 +1086,7 @@ export async function selectMultiModelBranch(branchKey: string): Promise<void> {
 
   if (result.messageId) {
     try {
-      await api.activateReroll(result.messageId)
+      if (!isIncognitoChatId(chatId)) await api.activateReroll(result.messageId)
     } catch (err) {
       console.error('Failed to activate multi-model branch:', err)
       d.showAlert('Failed to activate the selected reply. Please try again.', { type: 'error' })
@@ -1067,6 +1105,22 @@ export async function selectMultiModelBranch(branchKey: string): Promise<void> {
   const creds = d.getCredentials()
   if (!creds) return
   const parentMessageId = result.parentMessageId ?? null
+  if (isIncognitoChatId(chatId)) {
+    closeResults()
+    const clientId = crypto.randomUUID()
+    _addLocalMessage({
+      id: clientId,
+      chatId,
+      content: result.content,
+      sender: 'assistant',
+      timestamp: new Date().toISOString(),
+      model: result.modelId,
+      parent_message_id: parentMessageId ?? undefined,
+    }, parentMessageId)
+    useMessageGraphStore.getState().setActiveLeaf(clientId)
+    clearCachedSummaryIfAffected(chatId, [clientId])
+    return
+  }
   try {
     const clientId = crypto.randomUUID()
     const encrypted = await encryptMessageContent(result.content, undefined, creds, { chatId, messageId: clientId })
@@ -1156,7 +1210,11 @@ export async function rerollMessage(messageId: string, options?: { discardOrigin
 
   let targetNode = store.nodes.get(messageId)
 
-  // Not in the graph (another branch): activate it and reload.
+  // Not in the graph (another branch): activate it and reload. An incognito chat's graph is whole.
+  if (!targetNode && isIncognitoChatId(chatId)) {
+    store.setStreaming({ active: false, nodeIds: new Set(), abortController: null, expectedAbortController: rerollLockController })
+    return
+  }
   if (!targetNode) {
     try {
       await api.activateReroll(messageId)
@@ -1304,8 +1362,10 @@ export async function rerollMessage(messageId: string, options?: { discardOrigin
         }
         if (proceed && useMessageGraphStore.getState().chatId === chatId) {
           const removed = collectDescendantMessageIds(useMessageGraphStore.getState().nodes, messageId)
-          await api.deleteMessage(messageId, { cascade: true })
+          if (!isIncognitoChatId(chatId)) await api.deleteMessage(messageId, { cascade: true })
+          const parentOfDiscarded = useMessageGraphStore.getState().nodes.get(messageId)?.parentId ?? null
           useMessageGraphStore.getState().removeNode(messageId, true)
+          if (isIncognitoChatId(chatId)) recountBranchFlagsUnder(parentOfDiscarded)
           emitMessagesDeleted(chatId, removed)
         }
       } catch (err) {
@@ -1443,6 +1503,7 @@ async function _runImageGeneration(run: ImageGenerationRun): Promise<boolean> {
       thumbnail: info?.thumbnail ?? null,
       creds: run.creds,
       signal: controller.signal,
+      incognito: isIncognitoChatId(chatId),
     })
     uploadedId = uploaded.file_id
     const image: MessageImage = {
@@ -1622,8 +1683,8 @@ export async function continueMessage(messageId: string, mode: ContinueMode = 'a
     let effectivePath = getActivePath(store.nodes, store.activeLeafId)
     let targetIdx = effectivePath.indexOf(messageId)
     if (targetIdx === -1) {
-      const activation = await api.activateReroll(messageId)
-      const activatedLeafId = activation.active_message_id
+      // An incognito chat's message to continue has no replies, so it is its branch's leaf.
+      const activatedLeafId = isIncognitoChatId(chatId) ? messageId : (await api.activateReroll(messageId)).active_message_id
       const afterActivation = useMessageGraphStore.getState()
       if (
         !_isChatLoadIdentityCurrent(loadIdentity)
@@ -1728,6 +1789,23 @@ export async function editMessage(
     // The edit replaces the text; attachments, images, citations and tool
     // status stay with the message (in place and on the new branch).
     const extras = extrasOf(targetNode.message)
+    if (createNewBranch && isIncognitoChatId(chatId)) {
+      const parentId = targetNode.parentId ?? null
+      const clientId = crypto.randomUUID()
+      _addLocalMessage({
+        id: clientId,
+        chatId,
+        content: newContent,
+        ...extras,
+        sender: targetNode.message.sender,
+        timestamp: new Date().toISOString(),
+        parent_message_id: parentId ?? undefined,
+        model: targetNode.message.model,
+      }, parentId)
+      useMessageGraphStore.getState().setActiveLeaf(clientId)
+      clearCachedSummaryIfAffected(chatId, [messageId])
+      return clientId
+    }
     if (createNewBranch) {
       const parentId = targetNode.parentId ?? targetNode.message.parent_message_id ?? null
       const clientId = crypto.randomUUID()
@@ -1777,14 +1855,22 @@ export async function editMessage(
 
     if (newContent === targetNode.message.content) return messageId
 
-    const encrypted = await encryptMessageContent(newContent, extras, creds, { chatId, messageId })
-    if (!isCurrent()) return null
-    await api.updateMessage(messageId, {
-      encrypted_content: encrypted.encryptedContent,
-      iv: encrypted.iv,
-      salt: encrypted.salt,
-      enc_version: encrypted.enc_version,
-    })
+    if (isIncognitoChatId(chatId)) {
+      // As the server refuses an in-place edit of a message with replies.
+      if (targetNode.childIds.some((id) => store.nodes.has(id))) {
+        d.showAlert('This message has replies. Use "Save as new branch" to edit it without changing them.', { type: 'warning' })
+        return null
+      }
+    } else {
+      const encrypted = await encryptMessageContent(newContent, extras, creds, { chatId, messageId })
+      if (!isCurrent()) return null
+      await api.updateMessage(messageId, {
+        encrypted_content: encrypted.encryptedContent,
+        iv: encrypted.iv,
+        salt: encrypted.salt,
+        enc_version: encrypted.enc_version,
+      })
+    }
     if (!isCurrent()) return null
     // bumpStructural so snapshot views (tree) rebuild with the edited text.
     useMessageGraphStore.getState().updateNodeMessage(messageId, { content: newContent, isEdited: true }, { bumpStructural: true })
@@ -1849,24 +1935,6 @@ function _blockedByPendingDelete(chatId: string | null | undefined): boolean {
   return true
 }
 
-/** Recompute has_siblings / is_fork over the children of `parentId` (the roots when null). */
-function recountBranchFlagsUnder(parentId: string | null): void {
-  const s = useMessageGraphStore.getState()
-  if (parentId) {
-    const parent = s.nodes.get(parentId)
-    if (!parent) return
-    const children = parent.childIds.filter((id) => s.nodes.has(id)).sort((a, b) => compareByTimestamp(s.nodes, a, b))
-    children.forEach((id, i) => s.updateNodeMessage(id, { has_siblings: children.length > 1, is_fork: i > 0 && children.length > 1 }))
-    if (children.length === 0) s.updateNodeMessage(parentId, { has_children: false })
-    return
-  }
-  const roots = Array.from(s.nodes.values())
-    .filter((n) => !n.parentId || !s.nodes.has(n.parentId))
-    .map((n) => n.id)
-    .sort((a, b) => compareByTimestamp(s.nodes, a, b))
-  roots.forEach((id, i) => s.updateNodeMessage(id, { has_siblings: roots.length > 1, is_fork: i > 0 && roots.length > 1 }))
-}
-
 /** Delete one message (its replies move up), or a whole branch with `cascade`. */
 export async function deleteMessage(messageId: string, cascade: boolean = false, options?: DeleteMessageOptions): Promise<void> {
   const d = deps()
@@ -1904,7 +1972,10 @@ export async function deleteMessage(messageId: string, cascade: boolean = false,
   const release = _holdDeleteLock(chatId)
   try {
     const affected = cascade ? collectDescendantMessageIds(useMessageGraphStore.getState().nodes, messageId) : [messageId]
-    const result = await api.deleteMessage(messageId, { cascade })
+    // An incognito chat's graph picks its own next active message (removeNode).
+    const result = isIncognitoChatId(chatId)
+      ? { new_active_message_id: null }
+      : await api.deleteMessage(messageId, { cascade })
     emitMessagesDeleted(chatId, affected)
     if (useMessageGraphStore.getState().chatId !== chatId) return
     clearCachedSummaryIfAffected(chatId, affected)
@@ -1960,7 +2031,9 @@ export async function deleteSiblings(messageId: string, direction: 'left' | 'rig
     const idsToRemove = siblingsToDelete()
     if (!idsToRemove) return
     const removedIds = idsToRemove.flatMap((id) => collectDescendantMessageIds(useMessageGraphStore.getState().nodes, id))
-    const result = await api.deleteSiblings(messageId, direction)
+    const result = isIncognitoChatId(chatId)
+      ? { new_active_message_id: null }
+      : await api.deleteSiblings(messageId, direction)
     emitMessagesDeleted(chatId, removedIds)
     if (useMessageGraphStore.getState().chatId !== chatId) return
     clearCachedSummaryIfAffected(chatId, removedIds)
@@ -1985,6 +2058,22 @@ export async function deleteSiblings(messageId: string, direction: 'left' | 'rig
 
 export interface DeleteMessagesOptions {
   skipConfirm?: boolean
+}
+
+/**
+ * The batch delete's answer for an incognito chat, worked out on the graph: each message goes as "delete only this
+ * message" takes it, deepest first (as the server orders them), and the graph's removal picks the next active one.
+ */
+function _deleteLocalMessages(ids: string[]): api.DeleteMessagesBatchResult {
+  const nodes = useMessageGraphStore.getState().nodes
+  const depth = (id: string) => {
+    let d = 0
+    for (let cursor = nodes.get(id)?.parentId ?? null; cursor && nodes.has(cursor) && d <= nodes.size; cursor = nodes.get(cursor)?.parentId ?? null) d += 1
+    return d
+  }
+  const present = ids.filter((id) => nodes.has(id))
+  const ordered = present.map((id) => ({ id, d: depth(id) })).sort((a, b) => b.d - a.d).map((entry) => entry.id)
+  return { message: '', deleted_message_ids: ordered, missing_message_ids: [], new_active_message_id: null }
 }
 
 /**
@@ -2022,7 +2111,7 @@ export async function deleteMessages(messageIds: readonly string[], options?: De
   try {
     const ids = storedIds(selected)
     if (ids.length === 0) return false
-    const result = await api.deleteMessagesBatch(chatId, ids)
+    const result = isIncognitoChatId(chatId) ? _deleteLocalMessages(ids) : await api.deleteMessagesBatch(chatId, ids)
     emitMessagesDeleted(chatId, result.deleted_message_ids)
     if (useMessageGraphStore.getState().chatId !== chatId) return true
     clearCachedSummaryIfAffected(chatId, result.deleted_message_ids)
@@ -2093,8 +2182,10 @@ export async function switchBranch(messageId: string): Promise<void> {
   if (!d.getCredentials()) return
 
   try {
-    const response = await api.activateReroll(messageId)
-    const leafId = response.active_message_id
+    // An incognito chat's branch is shown from the graph: its newest leaf, as the server picks it.
+    const leafId = isIncognitoChatId(chatId)
+      ? findLeaf(store.nodes, messageId)
+      : (await api.activateReroll(messageId)).active_message_id
     const current = useMessageGraphStore.getState()
     if (current.nodes.has(messageId) && current.nodes.has(leafId)) {
       current.setActiveLeaf(findLeaf(current.nodes, leafId))
@@ -2147,7 +2238,7 @@ async function _loadSiblingsImpl(messageId: string): Promise<void> {
   const d = deps()
   const creds = d.getCredentials()
   const chatId = useMessageGraphStore.getState().chatId
-  if (!chatId || !creds) return
+  if (!chatId || !creds || isIncognitoChatId(chatId)) return
 
   const response = await api.getMessageRerolls(messageId)
   if (useMessageGraphStore.getState().chatId !== chatId) return
@@ -2195,7 +2286,7 @@ export async function loadSiblingsBatch(messageIds: string[]): Promise<void> {
   const d = deps()
   const creds = d.getCredentials()
   const chatId = useMessageGraphStore.getState().chatId
-  if (!creds || !chatId) return
+  if (!creds || !chatId || isIncognitoChatId(chatId)) return
 
   const candidates = messageIds.filter((id) => !_siblingInflight.has(`${chatId}:${id}`))
   if (candidates.length === 0) return
@@ -2259,6 +2350,8 @@ const _fullTreeInflight = new Map<string, Promise<boolean>>()
 export async function loadFullTree(loadIdentity?: ChatLoadIdentity): Promise<boolean> {
   const chatId = loadIdentity?.chatId ?? useMessageGraphStore.getState().chatId
   if (!chatId || !_isChatLoadIdentityCurrent(loadIdentity)) return false
+  // An incognito chat's tree is always whole in the graph.
+  if (isIncognitoChatId(chatId)) return true
   const key = loadIdentity ? `${chatId}:task:${loadIdentity.taskId}` : `${chatId}:standalone`
   const existing = _fullTreeInflight.get(key)
   if (existing) return existing
@@ -2336,7 +2429,7 @@ export async function loadVisibleNodeContent(ids: string[]): Promise<void> {
   if (ids.length === 0) return
   const creds = deps().getCredentials()
   const chatId = useMessageGraphStore.getState().chatId
-  if (!creds || !chatId) return
+  if (!creds || !chatId || isIncognitoChatId(chatId)) return
 
   const alreadyInflight = new Set<Promise<void>>()
   const toFetch = ids.filter((id) => {
@@ -2433,6 +2526,8 @@ export async function saveCachedSummary(
 ): Promise<boolean> {
   const creds = deps().getCredentials()
   if (!creds) return false
+  // An incognito chat's summary stays in the graph's context (the callers put it there).
+  if (isIncognitoChatId(chatId)) return summaryNotWiped()
   try {
     const encrypted = await encryptText(summary.text, creds, Aad.summary(chatId))
     if (!summaryNotWiped()) return false
@@ -2583,7 +2678,7 @@ export async function forkAtMessage(messageId: string): Promise<Chat | null> {
   const chatId = store.chatId
   if (!chatId) return null
   const node = store.nodes.get(messageId)
-  if (!node) return null
+  if (!node || isIncognitoChatId(chatId)) return null
   if (node.status !== 'stored') {
     d.showAlert('Wait for this message to finish saving, then fork it.', { type: 'warning' })
     return null
@@ -2606,7 +2701,7 @@ export async function forkAtMessage(messageId: string): Promise<Chat | null> {
 export async function duplicateChat(chatId: string): Promise<Chat | null> {
   const d = deps()
   const creds = d.getCredentials()
-  if (!creds) return null
+  if (!creds || isIncognitoChatId(chatId)) return null
   const preview = useChatListStore.getState().findChat(chatId)?.lastMessage
   try {
     const { chat: row } = await copyChat({ sourceChatId: chatId, scope: { kind: 'duplicate' }, creds })

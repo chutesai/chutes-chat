@@ -201,9 +201,11 @@ const BranchCard = memo(function BranchCard({ messageId, index, isActive, isFocu
             <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
           </IconButton>
         )}
-        <IconButton label="Fork from here" disabled={busy} onClick={() => void actions.onFork(messageId)}>
-          <GitFork className="h-3.5 w-3.5" strokeWidth={1.75} />
-        </IconButton>
+        {actions.onFork ? (
+          <IconButton label="Fork from here" disabled={busy} onClick={() => void actions.onFork?.(messageId)}>
+            <GitFork className="h-3.5 w-3.5" strokeWidth={1.75} />
+          </IconButton>
+        ) : null}
         <IconButton label="Delete branch" disabled={busy} onClick={() => void actions.onDelete(messageId)}>
           <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
         </IconButton>
@@ -370,9 +372,11 @@ const FlowNode = memo(function FlowNode({ messageId, busy, expandReasoning, acti
                 <GitBranch className="h-4 w-4" strokeWidth={1.75} />
               </IconButton>
             ) : null}
-            <IconButton label="Fork from here" disabled={busy} onClick={() => void actions.onFork(messageId)}>
-              <GitFork className="h-4 w-4" strokeWidth={1.75} />
-            </IconButton>
+            {actions.onFork ? (
+              <IconButton label="Fork from here" disabled={busy} onClick={() => void actions.onFork?.(messageId)}>
+                <GitFork className="h-4 w-4" strokeWidth={1.75} />
+              </IconButton>
+            ) : null}
             <IconButton label="Delete message" disabled={busy} onClick={() => void actions.onDelete(messageId)}>
               <Trash2 className="h-4 w-4" strokeWidth={1.75} />
             </IconButton>
@@ -433,9 +437,9 @@ export function FlowView({ chatId, ...actionProps }: FlowViewProps) {
     onDeleteSiblings: (id, dir) => actionsRef.current.onDeleteSiblings(id, dir),
     onSwitchBranch: (id) => actionsRef.current.onSwitchBranch(id),
     onViewHistory: (id) => actionsRef.current.onViewHistory(id),
-    onFork: (id) => actionsRef.current.onFork(id),
+    onFork: actionProps.onFork ? (id) => actionsRef.current.onFork?.(id) : undefined,
     onEdit: actionProps.onEdit ? (id) => actionsRef.current.onEdit?.(id) : undefined,
-  }), [Boolean(actionProps.onEdit)]) // eslint-disable-line react-hooks/exhaustive-deps
+  }), [Boolean(actionProps.onEdit), Boolean(actionProps.onFork)]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const [visibleCount, setVisibleCount] = useState(FLOW_WINDOW_INITIAL)
   useEffect(() => {

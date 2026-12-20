@@ -202,6 +202,100 @@ describe('ChatApp', () => {
     expect(window.location.search).toBe('?c=chat-new')
   })
 
+  it('runs an incognito chat in memory: no chat, title, URL, list entry or stored message', async () => {
+    vi.mocked(api.createChat).mockResolvedValue({ id: 'chat-new', model_settings: { model: 'Qwen/Qwen3.6-27B-TEE' } })
+    renderApp()
+    const sidebar = await screen.findByRole('complementary', { name: 'Chats' })
+    await within(sidebar).findByText('Rust lifetimes')
+    await waitFor(() => expect((screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).disabled).toBe(false))
+
+    const toggle = screen.getByTestId('incognito-toggle')
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByTestId('incognito-indicator')).toBeNull()
+    // The model picked on the new-chat screen stays when incognito is turned on.
+    act(() => usePreferencesStore.getState().set({ selectedModel: 'zai-org/GLM-5.3' }))
+    fireEvent.click(toggle)
+    expect(screen.getByTestId('incognito-toggle')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('incognito-indicator')).toHaveTextContent('Incognito')
+    expect(screen.getByTestId('incognito-empty-state')).toHaveTextContent(/isn.t saved/)
+    expect(screen.getByTestId('incognito-note')).toBeTruthy()
+
+    const box = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(box, { target: { value: 'A private question' } })
+    await act(async () => {
+      fireEvent.keyDown(box, { key: 'Enter' })
+    })
+    const list = screen.getByTestId('chat-message-list')
+    expect(await within(list).findByText('Borrow checking keeps them valid.')).toBeTruthy()
+    expect(within(list).getByText('A private question')).toBeTruthy()
+
+    expect(api.createChat).not.toHaveBeenCalled()
+    expect(api.storeMessage).not.toHaveBeenCalled()
+    expect(api.updateChatTitle).not.toHaveBeenCalled()
+    expect(EncryptionService.encryptMessage).not.toHaveBeenCalled()
+    expect(window.location.search).toBe('')
+    expect(within(sidebar).queryByText(/private question/)).toBeNull()
+    const send = vi.mocked(api.sendMessage).mock.calls[0][0]
+    expect(send.chatId.startsWith('incognito-')).toBe(true)
+    expect(send.model).toBe('zai-org/GLM-5.3')
+    expect(screen.getByTestId('incognito-indicator')).toBeTruthy()
+    expect(Object.keys(localStorage).filter((key) => key.includes('composer:'))).toEqual([])
+    // An incognito chat can't be shared, forked, duplicated or deleted as a stored chat.
+    fireEvent.click(screen.getByRole('button', { name: 'Chat actions' }))
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual(['Context and summary', 'Select messages'])
+    fireEvent.click(screen.getByRole('button', { name: 'Chat actions' }))
+
+    // Turning incognito off asks, then ends it: its messages are gone.
+    fireEvent.click(screen.getByTestId('incognito-toggle'))
+    fireEvent.click(await screen.findByRole('button', { name: 'End chat' }))
+    await waitFor(() => expect(within(screen.getByTestId('chat-main')).queryByText('A private question')).toBeNull())
+    expect(screen.queryByTestId('incognito-indicator')).toBeNull()
+    expect(screen.getByTestId('incognito-toggle')).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('a stored chat that opens while the switch is pressed is never shown as incognito', async () => {
+    let created!: (chat: api.ChatDetail) => void
+    vi.mocked(api.createChat).mockImplementation(() => new Promise((resolve) => { created = resolve }))
+    renderApp()
+    await waitFor(() => expect((screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).disabled).toBe(false))
+    const box = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(box, { target: { value: 'A normal question' } })
+    await act(async () => {
+      fireEvent.keyDown(box, { key: 'Enter' })
+    })
+    // The stored chat is still being created: the switch waits.
+    expect(screen.getByTestId('incognito-toggle')).toBeDisabled()
+    fireEvent.click(screen.getByTestId('incognito-toggle'))
+    await act(async () => created({ id: 'chat-new', model_settings: { model: 'Qwen/Qwen3.6-27B-TEE' } }))
+    expect(await within(screen.getByTestId('chat-message-list')).findByText('Borrow checking keeps them valid.')).toBeTruthy()
+    expect(screen.queryByTestId('incognito-indicator')).toBeNull()
+    expect(screen.queryByTestId('incognito-note')).toBeNull()
+    expect(screen.queryByTestId('incognito-toggle')).toBeNull()
+    expect(vi.mocked(api.storeMessage).mock.calls[0][0]).toMatchObject({ chatId: 'chat-new', sender: 'user' })
+  })
+
+  it('starting a new chat or opening another one ends an incognito chat', async () => {
+    renderApp()
+    const sidebar = await screen.findByRole('complementary', { name: 'Chats' })
+    await within(sidebar).findByText('Rust lifetimes')
+    await waitFor(() => expect((screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).disabled).toBe(false))
+    fireEvent.click(screen.getByTestId('incognito-toggle'))
+    const box = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(box, { target: { value: 'Gone soon' } })
+    await act(async () => {
+      fireEvent.keyDown(box, { key: 'Enter' })
+    })
+    expect(await within(screen.getByTestId('chat-message-list')).findByText('Gone soon')).toBeTruthy()
+
+    fireEvent.click(within(sidebar).getByText('Rust lifetimes', { selector: 'span' }))
+    expect(await screen.findByText('How do lifetimes work?')).toBeTruthy()
+    expect(screen.queryByText('Gone soon')).toBeNull()
+    expect(screen.queryByTestId('incognito-indicator')).toBeNull()
+    // A stored chat has no incognito switch; a new chat starts without incognito.
+    expect(screen.queryByTestId('incognito-toggle')).toBeNull()
+    expect(api.storeMessage).not.toHaveBeenCalled()
+  })
+
   it('shows the billing banner, and only it, when Chutes refuses the send', async () => {
     window.history.replaceState(null, '', '/?c=chat-1')
     vi.mocked(api.sendMessage).mockImplementation(async (params) => {

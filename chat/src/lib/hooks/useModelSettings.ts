@@ -1,11 +1,20 @@
 import { useCallback, useRef, useEffect } from 'react'
 import * as api from '@/lib/api'
+import { isIncognitoChatId } from '@/lib/incognito'
 import { clearAllCachedSummaries } from '@/lib/stores/cachedSummaryState'
 import { useChatListStore } from '@/lib/stores/chatListStore'
 import { useMessageGraphStore } from '@/lib/stores/messageGraphStore'
 import { usePreferencesStore } from '@/lib/stores/preferencesStore'
 import type { Chat, ChatModelSettings, ContextTrimStrategy, ModelInfo, ModelSamplingPreset, SummaryRefreshStrategy } from '@/lib/types'
 import { resolveModelSwitchParams } from '@/lib/utils/modelPresets'
+
+/** The settings a chat's summary is made from (a change drops the summary). */
+const SUMMARY_CONTENT_KEYS = [
+  'context_summarize_percent',
+  'context_summarize_message_count',
+  'context_summary_model',
+  'context_summary_temperature',
+] as const
 
 /**
  * Per-chat model / sampling / context settings with per-model presets. The
@@ -467,6 +476,19 @@ export function useModelSettings({
   const saveModelSettingsToChat = useCallback((settings: Record<string, any>) => {
     if (!currentChat?.id) return
     const chatId = currentChat.id
+    // An incognito chat's settings live on the open chat only; its sends carry them. A change to what its summary
+    // is made from drops the summary, as the server does for a stored chat.
+    if (isIncognitoChatId(chatId)) {
+      const mergedSettings = settings as ChatModelSettings
+      const previous = currentChat.model_settings ?? {}
+      const summaryChanged = SUMMARY_CONTENT_KEYS.some((key) => (previous[key] ?? null) !== (mergedSettings[key] ?? null))
+      setCurrentChat(prev => prev?.id === chatId ? { ...prev, model_settings: mergedSettings } : prev)
+      if (useMessageGraphStore.getState().currentChat?.id === chatId) {
+        useMessageGraphStore.getState().updateCurrentChat({ model_settings: mergedSettings })
+      }
+      if (summaryChanged) clearAllCachedSummaries(chatId)
+      return
+    }
     
     if (saveModelSettingsTimerRef.current) {
       clearTimeout(saveModelSettingsTimerRef.current)
@@ -501,7 +523,7 @@ export function useModelSettings({
         )
       }
     }, 500) // Debounce 500ms
-  }, [currentChat?.id, setCurrentChat, showAlert])
+  }, [currentChat?.id, currentChat?.model_settings, setCurrentChat, showAlert])
 
   useEffect(() => {
     return () => {

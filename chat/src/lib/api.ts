@@ -28,6 +28,7 @@ import {
 } from './api-paths'
 import { withTestModeHeader } from './test-mode'
 import { e2eChuteFor } from './e2e/models'
+import { dropIncognitoFile, incognitoContextSettings, isIncognitoChatId, isIncognitoFileId } from './incognito'
 import type { SendHistoryEntry } from './send-history'
 import type { PinKdfParams } from './pin-kdf'
 import { sanitizeCitations, type E2ERecord, type SearchVmRecord } from './message-payload'
@@ -125,6 +126,17 @@ async function toApiError(response: Response, fallback: string): Promise<ApiErro
 
 function publicFetch(url: string, init: RequestInit = {}): Promise<Response> {
   return fetch(url, withTestModeHeader(init))
+}
+
+/** What a storage call says when it is asked about an incognito chat or one of its files. */
+export const INCOGNITO_NOT_STORED_MESSAGE = 'Incognito chats aren’t saved, so this isn’t available in one.'
+
+/**
+ * An incognito chat and its files live in this page's memory only (lib/incognito.ts): the calls that store, copy,
+ * share or read back chats and files refuse their ids before any request is made.
+ */
+function refuseIncognito(...ids: Array<string | null | undefined>): void {
+  if (ids.some((id) => isIncognitoChatId(id) || isIncognitoFileId(id))) throw new ApiError(INCOGNITO_NOT_STORED_MESSAGE, 400)
 }
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
@@ -711,6 +723,7 @@ export async function createChat(params: {
 }
 
 export async function getChat(chatId: string): Promise<ChatDetail> {
+  refuseIncognito(chatId)
   const response = await auth.authFetch(`${config.API_URL}/chats/${encodeURIComponent(chatId)}`)
   if (!response.ok) throw await toApiError(response, 'Failed to load the chat')
   return response.json()
@@ -721,6 +734,7 @@ export async function updateChatTitle(
   chatId: string,
   title: EncryptedTitle | { title_encrypted: null; title_iv: null; title_enc_version: WriteEncVersion },
 ): Promise<ChatListItem> {
+  refuseIncognito(chatId)
   const response = await auth.authFetch(`${config.API_URL}/chats/${encodeURIComponent(chatId)}/title`, {
     method: 'PATCH',
     headers: JSON_HEADERS,
@@ -735,6 +749,7 @@ export async function updateChatSystemPrompt(
   chatId: string,
   prompt: EncryptedSystemPrompt | null,
 ): Promise<ChatDetail> {
+  refuseIncognito(chatId)
   const response = await auth.authFetch(`${config.API_URL}/chats/${encodeURIComponent(chatId)}/system-prompt`, {
     method: 'PUT',
     headers: JSON_HEADERS,
@@ -745,6 +760,7 @@ export async function updateChatSystemPrompt(
 }
 
 export async function deleteChat(chatId: string): Promise<void> {
+  refuseIncognito(chatId)
   const response = await auth.authFetch(`${config.API_URL}/chats/${encodeURIComponent(chatId)}`, { method: 'DELETE' })
   if (!response.ok) throw await toApiError(response, 'Failed to delete the chat')
 }
@@ -755,6 +771,7 @@ export async function deleteChat(chatId: string): Promise<void> {
  * rebinds them (`reencryptMessages`) before the copy is used.
  */
 export async function duplicateChat(chatId: string): Promise<ChatDetail> {
+  refuseIncognito(chatId)
   const response = await auth.authFetch(`${config.API_URL}/chats/${encodeURIComponent(chatId)}/duplicate`, {
     method: 'POST',
     headers: JSON_HEADERS,
@@ -770,6 +787,7 @@ export async function duplicateChat(chatId: string): Promise<ChatDetail> {
  * duplicateChat.
  */
 export async function forkChat(chatId: string, messageId: string): Promise<ChatDetail> {
+  refuseIncognito(chatId)
   const response = await auth.authFetch(`${config.API_URL}/chats/${encodeURIComponent(chatId)}/fork`, {
     method: 'POST',
     headers: JSON_HEADERS,
@@ -791,6 +809,7 @@ export async function updateChatModelSettings(
   chatId: string,
   modelSettings: ChatModelSettings | null,
 ): Promise<UpdateModelSettingsResult> {
+  refuseIncognito(chatId)
   const response = await auth.authFetch(`${config.API_URL}/chats/${encodeURIComponent(chatId)}/model-settings`, {
     method: 'PATCH',
     headers: JSON_HEADERS,
@@ -801,6 +820,7 @@ export async function updateChatModelSettings(
 }
 
 export async function deleteChatModelSettings(chatId: string): Promise<UpdateModelSettingsResult> {
+  refuseIncognito(chatId)
   const response = await auth.authFetch(`${config.API_URL}/chats/${encodeURIComponent(chatId)}/model-settings`, {
     method: 'DELETE',
   })
@@ -821,6 +841,7 @@ export async function updateChatCachedSummary(chatId: string, data: {
   enc_version: number
   invalidate_snapshot: boolean
 }): Promise<unknown> {
+  refuseIncognito(chatId)
   const response = await auth.authFetch(`${config.API_URL}/chats/${encodeURIComponent(chatId)}/cached-summary`, {
     method: 'PATCH',
     headers: JSON_HEADERS,
@@ -831,6 +852,7 @@ export async function updateChatCachedSummary(chatId: string, data: {
 }
 
 export async function deleteChatCachedSummary(chatId: string): Promise<unknown> {
+  refuseIncognito(chatId)
   const response = await auth.authFetch(`${config.API_URL}/chats/${encodeURIComponent(chatId)}/cached-summary`, {
     method: 'DELETE',
   })
@@ -1010,6 +1032,7 @@ export async function reencryptMessages(chatId: string, messages: Array<{
   iv: string
   enc_version: number
 }>): Promise<{ updated: number }> {
+  refuseIncognito(chatId)
   const response = await auth.authFetch(`${config.API_URL}/messages/batch/reencrypt`, {
     method: 'POST',
     headers: JSON_HEADERS,
@@ -1051,6 +1074,7 @@ export async function storeMessage(params: {
   file_ids?: string[]
 }): Promise<StoreMessageResult> {
   if (!params.client_id) throw new Error('storeMessage: client_id is required (the ciphertext names the message id)')
+  refuseIncognito(params.chatId, ...(params.file_ids ?? []))
   const response = await fetchWithRateLimitRetry(() => auth.authFetch(`${config.API_URL}/messages/store`, {
     method: 'POST',
     headers: JSON_HEADERS,
@@ -1161,7 +1185,8 @@ export function isChutesBillingKind(kind: SseErrorKind): boolean {
   return kind === 'chutes_balance' || kind === 'chutes_auth' || kind === 'chutes_billing_required'
 }
 
-/** `/send` tools the user turned on (offered only to models the catalog says can call tools). */
+/** The tools the user turned on for a turn (offered only to models the catalog says can call tools). Web search runs in
+ * the end-to-end encrypted tool loop (lib/e2e/send.ts); /send takes only the image tool. */
 export interface SendTools {
   web_search?: boolean
   generate_image?: boolean
@@ -1223,6 +1248,8 @@ export interface SendMessageParams {
   systemPrompt?: string | null
   /** Tools for this turn (web search, image generation). */
   tools?: SendTools
+  /** An incognito chat's model settings: `/messages/send` names no chat for it and takes its context settings. */
+  chatSettings?: ChatModelSettings | null
   signal?: AbortSignal
   onStart?: (meta?: SendMessageStreamStartMeta) => void
   onToolStatus?: (frame: ToolStatusFrame) => void
@@ -1294,7 +1321,10 @@ export async function sendMessage(params: SendMessageParams): Promise<void> {
   // The backend runs the generation under this id, so a Stop can cancel it before the `start` frame names it.
   const ownId = newRunId()
   const body = JSON.stringify({
-    chat_id: params.chatId,
+    // An incognito chat has no row: the send says so and carries the chat's context settings instead of its id.
+    ...(isIncognitoChatId(params.chatId)
+      ? { incognito: true, model_settings: incognitoContextSettings(params.chatSettings) }
+      : { chat_id: params.chatId }),
     generation_id: ownId,
     message: params.message,
     message_history: params.messageHistory,
@@ -1314,13 +1344,13 @@ export async function sendMessage(params: SendMessageParams): Promise<void> {
     ...(params.continueFinalMessage && { continue_final_message: true }),
     ...(params.cachedSummary && { cached_summary: params.cachedSummary }),
     system_prompt: params.systemPrompt ?? null,
-    ...(params.tools && (params.tools.web_search || params.tools.generate_image)
+    // Web search runs only in the browser's end-to-end encrypted tool loop (lib/e2e/send.ts), so /send never asks for it.
+    ...(params.tools?.generate_image
       ? {
           tools: {
-            web_search: Boolean(params.tools.web_search),
-            generate_image: Boolean(params.tools.generate_image),
-            ...(params.tools.generate_image && params.tools.image_model ? { image_model: params.tools.image_model } : {}),
-            ...(params.tools.generate_image && params.tools.image_edit_model ? { image_edit_model: params.tools.image_edit_model } : {}),
+            generate_image: true,
+            ...(params.tools.image_model ? { image_model: params.tools.image_model } : {}),
+            ...(params.tools.image_edit_model ? { image_edit_model: params.tools.image_edit_model } : {}),
           },
         }
       : {}),
@@ -1791,6 +1821,8 @@ export async function summarizeChatNow(params: {
     const { summarizeChatNowE2E } = await import('./e2e/send')
     return summarizeChatNowE2E(params)
   }
+  // /messages/summarize reads the chat's stored messages and settings.
+  refuseIncognito(params.chatId)
   const body = JSON.stringify({
     chat_id: params.chatId,
     message_history: params.messageHistory,
@@ -1808,6 +1840,7 @@ export async function summarizeChatNow(params: {
 
 /** `GET /messages/chat/{id}/encrypted`: the active path (server self-repairs it). */
 export async function getEncryptedMessages(chatId: string): Promise<EncryptedMessagesResult> {
+  refuseIncognito(chatId)
   const response = await auth.authFetch(`${config.API_URL}/messages/chat/${encodeURIComponent(chatId)}/encrypted`)
   if (!response.ok) throw await toApiError(response, 'Failed to load messages')
   return response.json()
@@ -1815,6 +1848,7 @@ export async function getEncryptedMessages(chatId: string): Promise<EncryptedMes
 
 /** `GET /messages/chat/{id}/tree/metadata`: structure only, no ciphertext. */
 export async function getMessageTreeMetadata(chatId: string): Promise<MessageTreeMetadataResponse> {
+  refuseIncognito(chatId)
   const response = await auth.authFetch(`${config.API_URL}/messages/chat/${encodeURIComponent(chatId)}/tree/metadata`)
   if (!response.ok) throw await toApiError(response, 'Failed to load the message tree')
   return response.json()
@@ -1822,6 +1856,7 @@ export async function getMessageTreeMetadata(chatId: string): Promise<MessageTre
 
 /** `GET /messages/chat/{id}/count`: stored messages across every branch. */
 export async function getChatMessageCount(chatId: string): Promise<{ chat_id: string; total_messages: number }> {
+  refuseIncognito(chatId)
   const response = await auth.authFetch(`${config.API_URL}/messages/chat/${encodeURIComponent(chatId)}/count`)
   if (!response.ok) throw await toApiError(response, 'Failed to count messages')
   return response.json()
@@ -1906,6 +1941,7 @@ export async function deleteSiblings(messageId: string, direction: 'left' | 'rig
  * would take it, deepest first, in one server transaction.
  */
 export async function deleteMessagesBatch(chatId: string, messageIds: string[]): Promise<DeleteMessagesBatchResult> {
+  refuseIncognito(chatId)
   const response = await auth.authFetch(`${config.API_URL}/messages/batch/delete`, {
     method: 'POST',
     headers: JSON_HEADERS,
@@ -2090,6 +2126,7 @@ export async function completeFile(fileId: string, data: {
 
 /** `GET /files/{id}`: metadata ciphertext, wrapped key and the download target. */
 export async function getFile(fileId: string): Promise<FileRecord> {
+  refuseIncognito(fileId)
   const response = await auth.authFetch(`${config.API_URL}/files/${encodeURIComponent(fileId)}`)
   if (response.status === 404) throw new FileNotFoundError(fileId)
   if (!response.ok) throw await toApiError(response, 'Failed to load the file')
@@ -2124,6 +2161,11 @@ export async function listFiles(params: { purpose?: FilePurpose; cursor?: string
 
 /** `DELETE /files/{id}` (its thumbnail goes with it). A missing file counts as deleted. */
 export async function deleteFile(fileId: string): Promise<void> {
+  // An incognito chat's file was never uploaded: dropping it from memory deletes it.
+  if (isIncognitoFileId(fileId)) {
+    dropIncognitoFile(fileId)
+    return
+  }
   const response = await auth.authFetch(`${config.API_URL}/files/${encodeURIComponent(fileId)}`, { method: 'DELETE' })
   if (!response.ok && response.status !== 404) throw await toApiError(response, 'Failed to delete the file')
 }
@@ -2300,6 +2342,7 @@ export interface CreateShareParams {
 
 /** `POST /shares`: store an encrypted snapshot and its file allow-list. */
 export async function createShare(params: CreateShareParams): Promise<ShareItem> {
+  refuseIncognito(params.chat_id, ...params.file_ids)
   const response = await auth.authFetch(`${config.API_URL}/shares`, {
     method: 'POST',
     headers: JSON_HEADERS,
@@ -2311,6 +2354,7 @@ export async function createShare(params: CreateShareParams): Promise<ShareItem>
 
 /** `GET /shares?chat_id`: the caller's live links, newest first. */
 export async function listShares(chatId?: string): Promise<ShareItem[]> {
+  refuseIncognito(chatId)
   const suffix = chatId ? `?chat_id=${encodeURIComponent(chatId)}` : ''
   const response = await auth.authFetch(`${config.API_URL}/shares${suffix}`)
   if (!response.ok) throw await toApiError(response, 'Failed to load your share links')

@@ -18,7 +18,8 @@ import type { E2ERecord, SearchVmRecord } from '@/lib/message-payload'
 import { useMessageGraphStore } from '@/lib/stores/messageGraphStore'
 import type { Message } from '@/lib/types'
 import { noteSearchVerdict, resetSearchVerdict } from '@/lib/websearch/served'
-import { E2EMessageBadge, VerificationDrawer } from './e2e-status'
+import { auth } from '@/lib/auth'
+import { E2EMessageBadge, E2EStatusLine, VerificationDrawer } from './e2e-status'
 
 const CHAT_ID = 'chat-search'
 const FIRST: SearchVmRecord = {
@@ -146,3 +147,26 @@ describe('the reply badge', () => {
     expect(title).toContain(`Web search: VM ${FIRST.instance_id}, image 200ce672fc11…, verified`)
   })
 })
+
+describe('an incognito chat', () => {
+  const INCOGNITO = 'incognito-5d1c9a2e-0f4b-4e8e-9a51-6b7f2c3d4e5f'
+
+  it('labels a reply that is not end-to-end encrypted without calling it stored', () => {
+    vi.spyOn(auth, 'getUser').mockReturnValue({ id: 'u', e2e_inference: true } as ReturnType<typeof auth.getUser>)
+    render(<E2EMessageBadge message={{ sender: 'assistant', content: 'a', chatId: INCOGNITO }} />)
+    expect(screen.getByTestId('stored-badge')).toHaveTextContent('not end-to-end encrypted')
+    cleanup()
+    render(<E2EMessageBadge message={{ sender: 'assistant', content: 'a', chatId: CHAT_ID }} />)
+    expect(screen.getByTestId('stored-badge')).toHaveTextContent('stored encrypted')
+  })
+
+  it('the status line of a model that is not TEE says how it runs, not how it is stored', () => {
+    vi.spyOn(auth, 'getUser').mockReturnValue({ id: 'u', e2e_inference: true } as ReturnType<typeof auth.getUser>)
+    render(<E2EStatusLine model="zai-org/GLM-5.3" info={{ confidential_compute: false }} incognito />)
+    const line = screen.getByTestId('e2e-status')
+    expect(line).toHaveAttribute('data-privacy', 'stored')
+    expect(line).toHaveTextContent('Not end-to-end encrypted: the model’s servers can read this chat.')
+    expect(line.textContent).not.toMatch(/stored/)
+  })
+})
+

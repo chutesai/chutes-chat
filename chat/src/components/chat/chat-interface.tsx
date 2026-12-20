@@ -11,11 +11,13 @@ import {
   Settings,
   Share2,
   Trash2,
+  VenetianMask,
   Workflow,
 } from 'lucide-react'
 import type { SseErrorKind } from '@/lib/api'
 import { autoTitleChat, deleteCachedSummary, editCachedSummary, generateChatTitle } from '@/lib/chat-actions'
 import { useChatModelSettings } from '@/lib/hooks/useChatModelSettings'
+import { INCOGNITO_DRAFT_KEY, isIncognitoChatId } from '@/lib/incognito'
 import { chatDisplayTitle } from '@/lib/stores/chatListStore'
 import { useIsStreaming, useMessageGraphStore } from '@/lib/stores/messageGraphStore'
 import * as messageOps from '@/lib/stores/messageOperations'
@@ -64,6 +66,12 @@ export interface ChatInterfaceProps {
   onDismissBillingError: () => void
   /** Whether the backend offers web search: without it the composer has no search toggle. */
   webSearchAvailable?: boolean
+  /** Incognito is on: the new chat (or the open one) is kept in this page's memory only. */
+  incognito?: boolean
+  /** Turn incognito on (a new incognito chat) or off (ending the open one). */
+  onToggleIncognito?: () => void
+  /** The switch waits (a stored chat is being created for the first message). */
+  incognitoLocked?: boolean
 }
 
 const VIEW_MODES: Array<{ mode: ChatViewMode; label: string; icon: typeof List }> = [
@@ -110,9 +118,15 @@ export function ChatInterface({
   billingError,
   onDismissBillingError,
   webSearchAvailable = false,
+  incognito: incognitoSwitch = false,
+  onToggleIncognito,
+  incognitoLocked = false,
 }: ChatInterfaceProps) {
   const dialogs = useDialogs()
   const chatId = chat?.id ?? null
+  const incognitoChat = isIncognitoChatId(chatId)
+  // Incognito shows for the incognito chat, and for the new-chat screen with the switch on: never on a stored chat.
+  const incognito = incognitoChat || (!chatId && incognitoSwitch)
   const viewMode = usePreferencesStore((s) => s.viewMode)
   const ui = usePreferencesStore((s) => s.chatUISettings)
   const availableModels = usePreferencesStore((s) => s.availableModels)
@@ -148,7 +162,8 @@ export function ChatInterface({
   }, [chatId])
 
   const selectedModelInfo = availableModels.find((m) => m.id === selectedModel)
-  const draftKey = chatId ?? 'new'
+  // Incognito keeps one composer for its new-chat screen and its chat, and never writes it to this browser's storage.
+  const draftKey = incognito ? INCOGNITO_DRAFT_KEY : chatId ?? 'new'
   const composerAttachments = useComposerAttachments(draftKey)
   const composerMode = usePreferencesStore((s) => s.composerMode)
   const imageModels = usePreferencesStore((s) => s.imageModels)
@@ -222,7 +237,8 @@ export function ChatInterface({
     onDeleteSiblings: (id, direction) => messageOps.deleteSiblings(id, direction),
     onSwitchBranch: (id) => messageOps.switchBranch(id),
     onViewHistory: (id) => setHistoryMessageId(id),
-    onFork: async (id) => {
+    // Forking and sharing store a copy, so an incognito chat has neither.
+    onFork: incognitoChat ? undefined : async (id) => {
       const forked = await messageOps.forkAtMessage(id)
       if (forked) {
         dialogs.showAlert('Forked into a new chat.', { type: 'info' })
@@ -233,8 +249,8 @@ export function ChatInterface({
       usePreferencesStore.getState().set({ viewMode: 'list' })
       setEditingMessageId(id)
     },
-    onShare: (id) => setShareTarget({ messageId: id }),
-  }), [discardOriginalOnReroll, dialogs, onOpenChat])
+    onShare: incognitoChat ? undefined : (id) => setShareTarget({ messageId: id }),
+  }), [discardOriginalOnReroll, dialogs, onOpenChat, incognitoChat])
 
   const onSaveEdit = React.useCallback(async (id: string, content: string, mode: 'inplace' | 'branch' | 'branch-regenerate') => {
     const result = await messageOps.editMessage(id, content, mode !== 'inplace')
@@ -332,14 +348,39 @@ export function ChatInterface({
     return limit ? `${used} / ${limit}` : `${used} tokens`
   })()
 
-  const emptyState = (
+  const e2eModel = chatPrivacy(selectedModel, selectedModelInfo) === 'e2e'
+  const emptyState = incognito ? (
+    <div className="w-full max-w-md" data-testid="incognito-empty-state">
+      <p className="eyebrow inline-flex items-center gap-1.5" data-testid="chat-eyebrow">
+        <VenetianMask className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+        {e2eModel ? 'Incognito chat · end-to-end encrypted' : 'Incognito chat'}
+      </p>
+      <h1 className="mt-3 text-[34px] font-medium leading-[1.1] tracking-[-0.03em] text-fg">How can I help?</h1>
+      <p className="mt-4 text-[15px] leading-relaxed text-reading">
+        {e2eModel ? 'Messages are encrypted in this browser to a verified TEE instance. ' : null}
+        This chat isn&apos;t saved: it ends when you reload, close this tab or start another chat, and can&apos;t be
+        opened again.
+      </p>
+      <p className="mt-3 text-[15px] leading-relaxed text-reading">
+        Each reply is billed to your Chutes balance at the model&apos;s price; billing keeps the model and token counts.
+      </p>
+      <div className="mt-6 border-t border-border pt-4">
+        <SmallButton
+          variant="secondary"
+          onClick={() => { setSettingsTab('instructions'); setSettingsOpen(true) }}
+        >
+          Custom instructions
+        </SmallButton>
+      </div>
+    </div>
+  ) : (
     <div className="w-full max-w-md">
-      <p className="eyebrow" data-testid="chat-eyebrow">{loading ? 'Decrypting' : chatPrivacy(selectedModel, selectedModelInfo) === 'e2e' ? 'Chutes Chat · end-to-end encrypted' : 'Chutes Chat · encrypted storage'}</p>
+      <p className="eyebrow" data-testid="chat-eyebrow">{loading ? 'Decrypting' : e2eModel ? 'Chutes Chat · end-to-end encrypted' : 'Chutes Chat · encrypted storage'}</p>
       <h1 className="mt-3 text-[34px] font-medium leading-[1.1] tracking-[-0.03em] text-fg">{loading ? 'Opening chat…' : 'How can I help?'}</h1>
       {!loading ? (
         <>
           <p className="mt-4 text-[15px] leading-relaxed text-reading">
-            {chatPrivacy(selectedModel, selectedModelInfo) === 'e2e'
+            {e2eModel
               ? 'Messages are encrypted in this browser to a verified TEE instance, and stored encrypted. '
               : 'Messages are encrypted in this browser before they are stored. '}
             Each reply is billed to your Chutes balance at the model&apos;s price.
@@ -386,22 +427,33 @@ export function ChatInterface({
     <div className="relative flex min-w-0 flex-1 flex-col" data-testid="chat-main" {...dropHandlers}>
       {dragging ? (
         <div className="pointer-events-none absolute inset-3 z-40 flex items-center justify-center border border-dashed border-fg bg-bg/90 text-sm text-fg" data-testid="drop-overlay">
-          Drop files to attach them (encrypted before upload)
+          {incognito ? 'Drop files to attach them (kept in this tab only)' : 'Drop files to attach them (encrypted before upload)'}
         </div>
       ) : null}
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-3">
         <IconButton label="Toggle sidebar" onClick={onToggleSidebar}>
           <PanelLeft className="h-4 w-4" strokeWidth={1.75} />
         </IconButton>
-        <button
-          type="button"
-          disabled={!chatId}
-          onClick={() => chatId && onRenameChat(chatId)}
-          title={chatId ? 'Rename chat' : undefined}
-          className="min-w-0 max-w-[16rem] truncate px-1.5 py-1 text-left text-sm font-medium text-fg hover:bg-surface disabled:hover:bg-transparent"
-        >
-          {chat ? chatDisplayTitle(chat) : 'New chat'}
-        </button>
+        {incognito ? (
+          <span
+            className="inline-flex shrink-0 items-center gap-1.5 bg-fg px-2 py-1 text-xs font-medium text-bg"
+            title="This chat isn’t saved"
+            data-testid="incognito-indicator"
+          >
+            <VenetianMask className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            <span>Incognito<span className="hidden sm:inline"> chat</span></span>
+          </span>
+        ) : (
+          <button
+            type="button"
+            disabled={!chatId}
+            onClick={() => chatId && onRenameChat(chatId)}
+            title={chatId ? 'Rename chat' : undefined}
+            className="min-w-0 max-w-[16rem] truncate px-1.5 py-1 text-left text-sm font-medium text-fg hover:bg-surface disabled:hover:bg-transparent"
+          >
+            {chat ? chatDisplayTitle(chat) : 'New chat'}
+          </button>
+        )}
         <div className="mx-auto w-full max-w-lg min-w-0">
           <ModelSelect
             aria-label="Model"
@@ -443,6 +495,19 @@ export function ChatInterface({
           </button>
         ) : null}
         <div className="hidden lg:block"><BalanceBadge /></div>
+        {onToggleIncognito && (!chatId || incognitoChat) ? (
+          <IconButton
+            label="Incognito chat"
+            title={incognito ? 'End this incognito chat' : 'Start an incognito chat (not saved)'}
+            aria-pressed={incognito}
+            active={incognito}
+            onClick={onToggleIncognito}
+            disabled={loading || incognitoLocked}
+            data-testid="incognito-toggle"
+          >
+            <VenetianMask className="h-4 w-4" strokeWidth={1.75} />
+          </IconButton>
+        ) : null}
         <IconButton label="Chat settings" onClick={() => { setSettingsTab(undefined); setSettingsOpen(true) }}>
           <Settings className="h-4 w-4" strokeWidth={1.75} />
         </IconButton>
@@ -456,13 +521,16 @@ export function ChatInterface({
                 {[
                   { label: 'Context and summary', icon: Gauge, run: () => setContextOpen(true) },
                   { label: 'Select messages', icon: ListChecks, run: () => useMessageSelectionStore.getState().start(chatId) },
-                  { label: 'Fork from the last message', icon: GitFork, run: () => {
-                    const leaf = useMessageGraphStore.getState().activeLeafId
-                    if (leaf) void actions.onFork(leaf)
-                  } },
-                  { label: 'Share…', icon: Share2, run: () => setShareTarget({ messageId: null }) },
-                  { label: 'Duplicate chat', icon: Copy, run: () => onDuplicateChat(chatId) },
-                  { label: 'Delete chat', icon: Trash2, run: () => onDeleteChat(chatId), danger: true },
+                  // An incognito chat is never copied, shared or listed: it ends with the incognito switch.
+                  ...(incognitoChat ? [] : [
+                    { label: 'Fork from the last message', icon: GitFork, run: () => {
+                      const leaf = useMessageGraphStore.getState().activeLeafId
+                      if (leaf) void actions.onFork?.(leaf)
+                    } },
+                    { label: 'Share…', icon: Share2, run: () => setShareTarget({ messageId: null }) },
+                    { label: 'Duplicate chat', icon: Copy, run: () => onDuplicateChat(chatId) },
+                    { label: 'Delete chat', icon: Trash2, run: () => onDeleteChat(chatId), danger: true },
+                  ]),
                 ].map((item) => (
                   <button
                     key={item.label}
@@ -502,11 +570,25 @@ export function ChatInterface({
             placeholder={imageMode
               ? (composerAttachments.length > 0 ? 'Describe how to change the attached image' : 'Describe the image to create')
               : 'Message'}
-            footerNote={imageMode
-              ? (e2eSessionOn()
-                  ? 'Images are made end-to-end encrypted by the image model you pick, billed to your Chutes balance, and stored encrypted.'
-                  : 'Images are made by the image model you pick, billed to your Chutes balance, and stored encrypted.')
-              : <E2EStatusLine model={selectedModel} info={selectedModelInfo} />}
+            footerNote={(
+              <>
+                {incognito ? (
+                  <span className="font-medium text-fg" data-testid="incognito-note">
+                    <VenetianMask className="mr-1 inline h-3 w-3 align-[-1px]" strokeWidth={1.75} aria-hidden="true" />
+                    Incognito chat: not saved, gone when you leave or reload.{' '}
+                  </span>
+                ) : null}
+                {imageMode
+                  ? (e2eSessionOn()
+                      ? (incognito
+                          ? 'Images are made end-to-end encrypted by the image model you pick and billed to your Chutes balance.'
+                          : 'Images are made end-to-end encrypted by the image model you pick, billed to your Chutes balance, and stored encrypted.')
+                      : (incognito
+                          ? 'Images are made by the image model you pick and billed to your Chutes balance.'
+                          : 'Images are made by the image model you pick, billed to your Chutes balance, and stored encrypted.'))
+                  : <E2EStatusLine model={selectedModel} info={selectedModelInfo} incognito={incognito} />}
+              </>
+            )}
             toolbar={(
               <>
                 <ComposerModeSwitch disabled={isStreaming} />
@@ -591,7 +673,8 @@ export function ChatInterface({
             }
           }}
           isSavingSummary={summarySaving}
-          onSummarizeNow={() => void runSummarizeNow()}
+          // Without E2E inference, Summarize now runs on the server from the stored chat, which an incognito one isn't.
+          onSummarizeNow={incognitoChat && !e2eSessionOn() ? undefined : () => void runSummarizeNow()}
           isSummarizingNow={summarizing}
           summarizeStrategyActive={trimStrategy === 'summarize'}
         />

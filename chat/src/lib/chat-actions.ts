@@ -2,12 +2,14 @@
  * Chat-level actions: create, open, rename, delete, the per-chat system
  * prompt, and the cached summary edits. Every user-content field is
  * encrypted here before it reaches the API (`enc_version: 3`, bound to the
- * chat id: lib/encryption.ts `Aad`).
+ * chat id: lib/encryption.ts `Aad`). An incognito chat (lib/incognito.ts)
+ * gets no title, and its system prompt and summary edits stay in memory.
  */
 
 import * as api from '@/lib/api'
 import { Aad, ENC_VERSION } from '@/lib/encryption'
 import { stripReasoningForHistory } from '@/lib/message-history'
+import { isIncognitoChatId } from '@/lib/incognito'
 import { emitChatDeleted } from '@/lib/search/search-events'
 import type { Chat, ChatModelSettings } from '@/lib/types'
 import { decryptOptional, encryptText, type EncryptionCredentials } from '@/lib/utils/encryptionHelper'
@@ -88,6 +90,7 @@ function currentChatRow(chatId: string): Chat | null {
 }
 
 export async function autoTitleChat(chatId: string, firstMessage: string, creds: EncryptionCredentials): Promise<void> {
+  if (isIncognitoChatId(chatId)) return
   const chat = currentChatRow(chatId)
   if (!chat || chat.title || chat.title_encrypted) return
   const title = titleFromMessage(firstMessage)
@@ -131,6 +134,8 @@ export async function generateChatTitle(
   firstReplyText: string,
   creds: EncryptionCredentials,
 ): Promise<boolean> {
+  // No model call ever reads an incognito chat to title it.
+  if (isIncognitoChatId(chatId)) return false
   const replaceable = () => {
     const chat = currentChatRow(chatId)
     if (!chat) return false
@@ -159,6 +164,10 @@ export async function deleteChat(chatId: string): Promise<void> {
 /** Encrypt and save the chat's system prompt (`PUT /chats/{id}/system-prompt`); blank clears it. */
 export async function saveChatSystemPrompt(chatId: string, text: string, creds: EncryptionCredentials): Promise<void> {
   const trimmed = text.trim()
+  if (isIncognitoChatId(chatId)) {
+    applyChatUpdate(chatId, { system_prompt: trimmed || null })
+    return
+  }
   if (!trimmed) {
     await api.updateChatSystemPrompt(chatId, null)
     applyChatUpdate(chatId, { system_prompt: null, system_prompt_encrypted: null, system_prompt_iv: null, system_prompt_enc_version: null })
@@ -198,6 +207,6 @@ export async function editCachedSummary(chatId: string, text: string): Promise<b
 
 /** `DELETE /chats/{id}/cached-summary` and drop the local copy. */
 export async function deleteCachedSummary(chatId: string): Promise<void> {
-  await api.deleteChatCachedSummary(chatId)
+  if (!isIncognitoChatId(chatId)) await api.deleteChatCachedSummary(chatId)
   clearDeletedCachedSummary(chatId)
 }

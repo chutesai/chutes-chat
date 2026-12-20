@@ -3,7 +3,8 @@
  * citations, and generated images. Each image frame is shown at once (from
  * memory, under a temporary id), then encrypted and uploaded
  * (`purpose: "generated"`); the reply is stored with the uploaded images
- * only, so `settle()` waits for the uploads.
+ * only, so `settle()` waits for the uploads. An incognito chat's images are
+ * kept in this page's memory instead (lib/file-upload.ts).
  */
 
 import * as api from '@/lib/api'
@@ -42,6 +43,8 @@ function extensionFor(mime: string): string {
 
 export function createReplyExtrasCollector(options: {
   creds: EncryptionCredentials
+  /** The reply is an incognito chat's: its images are kept in memory, never uploaded. */
+  incognito?: boolean
   /** Called after every change with the current extras (write them to the streaming node). */
   onUpdate: (extras: MessageExtras) => void
 }): ReplyExtrasCollector {
@@ -115,10 +118,12 @@ export function createReplyExtrasCollector(options: {
             purpose: 'generated',
             thumbnail: info?.thumbnail ?? null,
             creds: options.creds,
+            incognito: options.incognito,
           })
           uploadedIds.push(uploaded.file_id)
           if (discarded) {
             void api.deleteFile(uploaded.file_id).catch(() => {})
+            forgetFile(tempId)
             return
           }
           images = images.map((image) => (image.file_id === tempId

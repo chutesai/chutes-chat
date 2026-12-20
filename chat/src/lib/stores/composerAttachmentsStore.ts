@@ -4,7 +4,8 @@
  * this browser): each file is read, thumbnailed and extracted, then
  * encrypted and uploaded right away, so Send only has to wait for whatever
  * is still in flight. Removing a chip deletes its uploaded file; a sent
- * file stays (the message links it).
+ * file stays (the message links it). The incognito draft's files
+ * (INCOGNITO_DRAFT_KEY) are kept in memory instead of uploaded.
  */
 
 import { create } from 'zustand'
@@ -17,6 +18,7 @@ import {
   prepareAndUploadAttachment,
   type ReadyAttachment,
 } from '@/lib/attachments'
+import { INCOGNITO_DRAFT_KEY } from '@/lib/incognito'
 import type { AttachmentKind } from '@/lib/message-payload'
 import type { EncryptionCredentials } from '@/lib/utils/encryptionHelper'
 
@@ -119,7 +121,7 @@ export function addComposerFiles(
     })
     const controller = new AbortController()
     controllers.set(localId, controller)
-    const work = prepareAndUploadAttachment(file, creds, controller.signal)
+    const work = prepareAndUploadAttachment(file, creds, controller.signal, { incognito: key === INCOGNITO_DRAFT_KEY })
       .then((ready) => {
         if (controller.signal.aborted) {
           void api.deleteFile(ready.attachment.file_id).catch(() => {})
@@ -155,6 +157,11 @@ export function removeComposerAttachment(key: string, localId: string): void {
   if (item.previewUrl) URL.revokeObjectURL(item.previewUrl)
   if (item.ready) void api.deleteFile(item.ready.attachment.file_id).catch(() => {})
   store.set(key, list.filter((a) => a.localId !== localId))
+}
+
+/** Remove every chip of a draft (the incognito chat ended): abort what is processing and delete what was kept. */
+export function clearComposerAttachments(key: string): void {
+  for (const item of getComposerAttachments(key)) removeComposerAttachment(key, item.localId)
 }
 
 /** Wait until every attachment of the draft finished processing. */

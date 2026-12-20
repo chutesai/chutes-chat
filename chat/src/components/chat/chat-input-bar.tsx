@@ -2,6 +2,7 @@ import React from 'react'
 import { AlertTriangle, ArrowUp, FileText, Paperclip, Square, X } from 'lucide-react'
 import { ACCEPTED_FILE_TYPES, ACCEPTED_IMAGE_TYPES, formatBytes } from '@/lib/attachments'
 import { useDraftState } from '@/lib/hooks/useDraftState'
+import { INCOGNITO_DRAFT_KEY } from '@/lib/incognito'
 import type { MessageAttachment } from '@/lib/message-payload'
 import {
   addComposerFiles,
@@ -16,7 +17,7 @@ import type { EncryptionCredentials } from '@/lib/utils/encryptionHelper'
 import { IconButton, Spinner, cn } from '../ui'
 
 export interface ChatInputBarProps {
-  /** Drafts are kept per chat ('new' for the new-chat screen). */
+  /** Drafts are kept per chat ('new' for the new-chat screen; the incognito one is never written to storage). */
   draftKey: string
   /**
    * Resolves true once the message was accepted; on false the text and files
@@ -47,7 +48,7 @@ export interface ChatInputBarProps {
   footerNote?: React.ReactNode
 }
 
-function AttachmentChip({ item, onRemove }: { item: ComposerAttachment; onRemove: () => void }) {
+function AttachmentChip({ item, onRemove, kept }: { item: ComposerAttachment; onRemove: () => void; kept?: boolean }) {
   return (
     <li
       className={cn(
@@ -68,7 +69,7 @@ function AttachmentChip({ item, onRemove }: { item: ComposerAttachment; onRemove
       <span className="min-w-0">
         <span className="block truncate text-fg">{item.name}</span>
         <span className={cn('flex items-center gap-1 font-mono text-[10px]', item.status === 'error' ? 'text-danger' : 'text-muted')}>
-          {item.status === 'processing' ? <><Spinner className="h-2.5 w-2.5" /> Encrypting…</>
+          {item.status === 'processing' ? <><Spinner className="h-2.5 w-2.5" /> {kept ? 'Reading…' : 'Encrypting…'}</>
             : item.status === 'error' ? (item.error ?? 'Failed')
               : formatBytes(item.size)}
         </span>
@@ -110,7 +111,7 @@ export function ChatInputBar({
   requireText = false,
   footerNote,
 }: ChatInputBarProps) {
-  const { value, setValue, clearDraft } = useDraftState({ key: `composer:${draftKey}`, initialValue: '' })
+  const { value, setValue, clearDraft } = useDraftState({ key: `composer:${draftKey}`, initialValue: '', enabled: draftKey !== INCOGNITO_DRAFT_KEY })
   const attachments = useComposerAttachments(draftKey)
   const [sending, setSending] = React.useState(false)
   const textareaRef = React.useRef<HTMLTextAreaElement>(null)
@@ -206,7 +207,7 @@ export function ChatInputBar({
       {attachments.length > 0 ? (
         <ul className="mb-2 flex flex-wrap gap-2" aria-label="Attached files">
           {attachments.map((item) => (
-            <AttachmentChip key={item.localId} item={item} onRemove={() => removeComposerAttachment(draftKey, item.localId)} />
+            <AttachmentChip key={item.localId} item={item} kept={draftKey === INCOGNITO_DRAFT_KEY} onRemove={() => removeComposerAttachment(draftKey, item.localId)} />
           ))}
         </ul>
       ) : null}

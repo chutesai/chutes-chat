@@ -12,9 +12,11 @@ import {
   cleanGeneratedTitle,
   generateChatTitle,
   renameChat,
+  saveChatSystemPrompt,
   titleGenerationInput,
 } from './chat-actions'
 import { useChatListStore } from './stores/chatListStore'
+import { useMessageGraphStore } from './stores/messageGraphStore'
 
 const CREDS = { userId: 'u1' }
 
@@ -75,3 +77,25 @@ describe('generated titles', () => {
     expect(cleanGeneratedTitle('x'.repeat(200))?.length).toBe(80)
   })
 })
+
+describe('an incognito chat', () => {
+  const chatId = 'incognito-5d1c9a2e-0f4b-4e8e-9a51-6b7f2c3d4e5f'
+
+  it('gets no title: no model call reads it and nothing is saved', async () => {
+    await autoTitleChat(chatId, 'A private question', CREDS)
+    expect(await generateChatTitle(chatId, 'A private question', 'An answer', CREDS)).toBe(false)
+    expect(api.generateTitle).not.toHaveBeenCalled()
+    expect(api.updateChatTitle).not.toHaveBeenCalled()
+    expect(EncryptionService.encryptMessage).not.toHaveBeenCalled()
+  })
+
+  it('keeps its system prompt on the open chat only', async () => {
+    const graph = useMessageGraphStore.getState()
+    graph.setCurrentChat({ id: chatId, title: null, system_prompt: null })
+    await saveChatSystemPrompt(chatId, '  Answer briefly.  ', CREDS)
+    expect(useMessageGraphStore.getState().currentChat?.system_prompt).toBe('Answer briefly.')
+    expect(EncryptionService.encryptMessage).not.toHaveBeenCalled()
+    graph.reset()
+  })
+})
+

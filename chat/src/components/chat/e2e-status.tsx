@@ -6,6 +6,7 @@ import type { Message, ModelInfo } from '@/lib/types'
 import type { InstanceVerdict, SearchVerdict } from '@/lib/e2e/attest-types'
 import { evidenceBundle, searchEvidenceBundle } from '@/lib/e2e/attest-client'
 import { useMessageGraphStore } from '@/lib/stores/messageGraphStore'
+import { isIncognitoChatId } from '@/lib/incognito'
 import { b64decode, sha256Hex } from '@/lib/e2e/bytes'
 import { SEARCH_PINS } from '@/lib/websearch/pin'
 import { lastSearchVerdict, onSearchVerdict, searchVerdictVersion } from '@/lib/websearch/served'
@@ -22,7 +23,8 @@ import { bufferedRepliesEnabled, setBufferedReplies } from '@/lib/e2e/strict'
  * - `e2e`: the session runs inference in the browser and the model has a chute in the bundle: every message of the
  *   chat goes end-to-end encrypted to an instance whose key the browser verified.
  * - `stored`: a model the catalog lists as not TEE, or a session without E2E inference: the server reads the
- *   messages to run the model; the chat is still stored encrypted.
+ *   messages to run the model; the chat is still stored encrypted (an incognito chat is not stored, and its lines say
+ *   only how the model runs).
  */
 
 export type ChatPrivacy = 'e2e' | 'stored' | 'unsupported'
@@ -107,7 +109,12 @@ function useVerdict(model: string | null | undefined): InstanceVerdict | null {
 }
 
 /** The composer's footer line for the selected model, with the drawer behind "Details". */
-export function E2EStatusLine({ model, info }: { model: string | null | undefined; info?: Pick<ModelInfo, 'confidential_compute'> | null }) {
+export function E2EStatusLine({ model, info, incognito = false }: {
+  model: string | null | undefined
+  info?: Pick<ModelInfo, 'confidential_compute'> | null
+  /** The open chat is incognito (not stored). */
+  incognito?: boolean
+}) {
   const privacy = chatPrivacy(model, info)
   const verdict = useVerdict(privacy === 'e2e' ? model : null)
   const [open, setOpen] = React.useState(false)
@@ -122,8 +129,12 @@ export function E2EStatusLine({ model, info }: { model: string | null | undefine
     return (
       <span data-testid="e2e-status" data-privacy="stored">
         {e2eSessionOn()
-          ? 'Not end-to-end encrypted: the model’s servers can read this chat. Chats are stored encrypted. Replies are billed to your Chutes balance.'
-          : 'Chats are encrypted in this browser before they are stored. Replies are billed to your Chutes balance.'}
+          ? (incognito
+              ? 'Not end-to-end encrypted: the model’s servers can read this chat. Replies are billed to your Chutes balance.'
+              : 'Not end-to-end encrypted: the model’s servers can read this chat. Chats are stored encrypted. Replies are billed to your Chutes balance.')
+          : (incognito
+              ? 'Not end-to-end encrypted: the model’s servers can read this chat. Replies are billed to your Chutes balance.'
+              : 'Chats are encrypted in this browser before they are stored. Replies are billed to your Chutes balance.')}
       </span>
     )
   }
@@ -401,8 +412,11 @@ function recordTitle(record: E2ERecord, searchVms: SearchVmRecord[] = []): strin
   ].filter(Boolean).join('\n')
 }
 
-/** A reply's label: end-to-end encrypted (with what served it, and the search VMs its turn used), or stored encrypted. */
-export function E2EMessageBadge({ message }: { message: Pick<Message, 'sender' | 'e2e' | 'search_vms' | 'content' | 'images'> }) {
+/**
+ * A reply's label: end-to-end encrypted (with what served it, and the search VMs its turn used), or stored encrypted
+ * (in an incognito chat, which is not stored: not end-to-end encrypted).
+ */
+export function E2EMessageBadge({ message }: { message: Pick<Message, 'sender' | 'e2e' | 'search_vms' | 'content' | 'images'> & Partial<Pick<Message, 'chatId'>> }) {
   if (message.sender !== 'assistant') return null
   const record = message.e2e
   if (record) {
@@ -414,6 +428,13 @@ export function E2EMessageBadge({ message }: { message: Pick<Message, 'sender' |
     )
   }
   if (!e2eSessionOn() || (!message.content && !message.images?.length)) return null
+  if (isIncognitoChatId(message.chatId)) {
+    return (
+      <span className="mono-meta inline-flex items-center gap-1" title="Not end-to-end encrypted." data-testid="stored-badge">
+        <LockOpen className="h-3 w-3" aria-hidden="true" /> not end-to-end encrypted
+      </span>
+    )
+  }
   return (
     <span className="mono-meta inline-flex items-center gap-1" title="Not end-to-end encrypted. Stored encrypted." data-testid="stored-badge">
       <LockOpen className="h-3 w-3" aria-hidden="true" /> stored encrypted

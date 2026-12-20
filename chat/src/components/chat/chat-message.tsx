@@ -28,6 +28,7 @@ import { BranchNavigator, useBranchNavigation, useSwipeHandlers } from './branch
 import { ChatMarkdown } from './markdown'
 import { MessageExtrasView } from './message-extras'
 import { isImageReply } from '@/lib/message-payload'
+import { isIncognitoChatId } from '@/lib/incognito'
 import { ThinkingPanel } from './thinking-panel'
 import type { ConversationActions } from './types'
 import { IconButton, SmallButton, Spinner, cn, fieldClass, menuItemClass, menuPanelClass } from '../ui'
@@ -84,7 +85,8 @@ function EditBox({ messageId, chatId, initial, sender, onCancel, onSave }: {
   onCancel: () => void
   onSave: (content: string, mode: 'inplace' | 'branch' | 'branch-regenerate') => Promise<boolean>
 }) {
-  const { value, setValue, clearDraft } = useDraftState({ key: `edit:${chatId}:${messageId}`, initialValue: initial })
+  // An incognito chat's edit is never kept as a draft in this browser's storage.
+  const { value, setValue, clearDraft } = useDraftState({ key: `edit:${chatId}:${messageId}`, initialValue: initial, enabled: !isIncognitoChatId(chatId) })
   const [saving, setSaving] = React.useState(false)
   const save = async (mode: 'inplace' | 'branch' | 'branch-regenerate') => {
     if (!value.trim() || saving) return
@@ -225,7 +227,7 @@ export const ChatMessage = React.memo(function ChatMessage({
             onMouseLeave={() => setMenuOpen(false)}
           >
             {[
-              { label: 'Fork from here', icon: GitFork, run: () => actions.onFork(messageId) },
+              ...(actions.onFork ? [{ label: 'Fork from here', icon: GitFork, run: () => actions.onFork?.(messageId) }] : []),
               ...(actions.onShare ? [{ label: 'Share up to here', icon: Share2, run: () => actions.onShare?.(messageId) }] : []),
               ...(nav.total > 1 ? [{ label: 'View all versions', icon: GitBranch, run: () => actions.onViewHistory(messageId) }] : []),
               ...(!isUser && !hasReplies && !imageReply ? [{ label: 'Continue (as a new turn)', icon: StepForward, run: () => actions.onContinue(messageId, 'prompt'), disabled: anyStreaming }] : []),
@@ -287,7 +289,7 @@ export const ChatMessage = React.memo(function ChatMessage({
             </span>
             {message.isEdited ? <span className="mono-meta">edited</span> : null}
             <E2EMessageBadge message={message} />
-            {node?.status === 'pending' && !isStreaming ? <span className="mono-meta">Saving…</span> : null}
+            {node?.status === 'pending' && !isStreaming && !isIncognitoChatId(message.chatId) ? <span className="mono-meta">Saving…</span> : null}
             <BranchNavigator nav={nav} />
             <div className={cn('flex-1', actionsSide === 'left' && 'order-first flex-none')} />
             {actionButtons}

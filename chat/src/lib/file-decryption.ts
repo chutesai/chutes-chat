@@ -17,6 +17,7 @@
 import * as api from './api'
 import { auth } from './auth'
 import { decryptFileBytes, decryptFileMetadata, unwrapFileKey, type FileMetadata } from './file-crypto'
+import { getIncognitoFile, isIncognitoFileId } from './incognito'
 import type { EncryptionCredentials } from './utils/encryptionHelper'
 import { safeDownloadName } from './download-name'
 import type { AttachmentKind } from './message-payload'
@@ -111,12 +112,23 @@ function store(fileId: string, entry: CacheEntry) {
   }
 }
 
-/** Fetch the record, unwrap the key, download and decrypt. Not cached (callers cache). */
+/** An incognito chat's file, from memory (it was never uploaded). */
+function incognitoFile(fileId: string): { bytes: Uint8Array; metadata: FileMetadata } {
+  const kept = getIncognitoFile(fileId)
+  if (!kept) throw new api.FileNotFoundError(fileId)
+  return kept
+}
+
+/**
+ * Fetch the record, unwrap the key, download and decrypt. Not cached (callers cache). An incognito chat's file comes
+ * from memory.
+ */
 export async function decryptStoredFile(
   fileId: string,
   creds: EncryptionCredentials,
   signal?: AbortSignal,
 ): Promise<{ bytes: Uint8Array; metadata: FileMetadata }> {
+  if (isIncognitoFileId(fileId)) return incognitoFile(fileId)
   const generationAtStart = generation
   const known = records.get(fileId)
   const record = known && known.until > Date.now() ? known.record : await api.getFile(fileId)
@@ -174,6 +186,7 @@ export async function getFileMetadata(
 ): Promise<FileMetadata> {
   const cached = metadataCache.get(fileId)
   if (cached) return cached
+  if (isIncognitoFileId(fileId)) return incognitoFile(fileId).metadata
   const generationAtStart = generation
   const source = record?.metadata_encrypted && record.metadata_iv ? record : await api.getFile(fileId)
   if (!source.metadata_encrypted || !source.metadata_iv) throw new Error('This file has no metadata.')

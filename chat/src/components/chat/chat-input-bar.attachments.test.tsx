@@ -39,7 +39,7 @@ describe('ChatInputBar attachments', () => {
     const chip = await screen.findByTestId('composer-attachment')
     expect(chip).toHaveAttribute('data-status', 'processing')
     expect(chip).toHaveTextContent('Encrypting…')
-    expect(prepareAndUploadAttachment).toHaveBeenCalledWith(expect.any(File), CREDS, expect.any(AbortSignal))
+    expect(prepareAndUploadAttachment).toHaveBeenCalledWith(expect.any(File), CREDS, expect.any(AbortSignal), { incognito: false })
 
     // Send waits for the upload to finish.
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
@@ -95,6 +95,24 @@ describe('ChatInputBar attachments', () => {
     render(<ChatInputBar draftKey="chat-5" onSend={vi.fn(async () => true)} onStop={vi.fn()} isStreaming={false} creds={CREDS} attachMode="images" onAttachError={onAttachError} />)
     pick([new File(['x'], 'a.txt', { type: 'text/plain' })])
     expect(onAttachError).toHaveBeenCalledWith(expect.stringMatching(/only takes images/))
+  })
+
+  it('the incognito composer keeps its files in memory and its text out of storage', async () => {
+    let finish!: (value: ReadyAttachment) => void
+    vi.mocked(prepareAndUploadAttachment).mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+    localStorage.clear()
+    const onSend = vi.fn(async () => true)
+    render(<ChatInputBar draftKey="incognito" onSend={onSend} onStop={vi.fn()} isStreaming={false} creds={CREDS} />)
+    pick([new File(['hello'], 'notes.txt', { type: 'text/plain' })])
+    const chip = await screen.findByTestId('composer-attachment')
+    expect(chip).toHaveTextContent('Reading…')
+    expect(prepareAndUploadAttachment).toHaveBeenCalledWith(expect.any(File), CREDS, expect.any(AbortSignal), { incognito: true })
+    await act(async () => finish(ready('notes.txt')))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: 'not kept' } })
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    expect(Object.keys(localStorage).filter((key) => key.includes('composer:'))).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('not kept', [ready('notes.txt').attachment]))
   })
 
   it('attaches pasted files', async () => {

@@ -6,6 +6,9 @@
  * finalize/encrypt/store. Continue runs through `executeContinueStream`.
  * Stop aborts the session's AbortController, which aborts the `/send` fetch
  * and so the upstream model call (the server stops billing).
+ *
+ * An incognito chat's replies take the same path, except that "store" means
+ * keeping them in the graph: nothing is encrypted or sent to the server.
  */
 
 import * as api from '@/lib/api'
@@ -14,7 +17,8 @@ import type { ContextEvent, Message } from '@/lib/types'
 import { createChunkBatcher } from '@/lib/utils/chunkBatcher'
 import { encryptMessageContent, type EncryptionCredentials } from '@/lib/utils/encryptionHelper'
 import { extrasOf, referencedFileIds, type MessageExtras } from '@/lib/message-payload'
-import { findLeaf, getSiblingIds } from '@/lib/utils/messageGraph'
+import { isIncognitoChatId } from '@/lib/incognito'
+import { compareByTimestamp, findLeaf, getSiblingIds } from '@/lib/utils/messageGraph'
 import { createSmoothedReveal } from '@/lib/utils/streamReveal'
 import { extractThinkingContent } from '@/lib/utils/thinkingContent'
 import { clearCachedSummaryIfAffected } from './cachedSummaryState'
@@ -92,6 +96,31 @@ export async function _resolveParentId(localId: string | null | undefined): Prom
     }
   }
   return localId
+}
+
+/** Recompute has_siblings / is_fork over the children of `parentId` (the roots when null). */
+export function recountBranchFlagsUnder(parentId: string | null): void {
+  const s = useMessageGraphStore.getState()
+  if (parentId) {
+    const parent = s.nodes.get(parentId)
+    if (!parent) return
+    const children = parent.childIds.filter((id) => s.nodes.has(id)).sort((a, b) => compareByTimestamp(s.nodes, a, b))
+    children.forEach((id, i) => s.updateNodeMessage(id, { has_siblings: children.length > 1, is_fork: i > 0 && children.length > 1 }))
+    if (children.length === 0) s.updateNodeMessage(parentId, { has_children: false })
+    return
+  }
+  const roots = Array.from(s.nodes.values())
+    .filter((n) => !n.parentId || !s.nodes.has(n.parentId))
+    .map((n) => n.id)
+    .sort((a, b) => compareByTimestamp(s.nodes, a, b))
+  roots.forEach((id, i) => s.updateNodeMessage(id, { has_siblings: roots.length > 1, is_fork: i > 0 && roots.length > 1 }))
+}
+
+/** An incognito chat's model settings, for `/messages/send` (a stored chat's are read from its row). */
+export function incognitoChatSettings(chatId: string) {
+  if (!isIncognitoChatId(chatId)) return undefined
+  const chat = useMessageGraphStore.getState().currentChat
+  return chat?.id === chatId ? chat.model_settings ?? null : null
 }
 
 // ---------------------------------------------------------------------------
@@ -185,6 +214,8 @@ export async function executeStream(params: StreamParams): Promise<StreamResult>
   // still being stored). The reply is generated anyway, in the background,
   // and stored in its own chat; the open chat's graph is never touched.
   const startedInBackground = chatSwitched()
+  // An incognito chat that ended meanwhile has nowhere to keep a reply: nothing is sent.
+  if (startedInBackground && isIncognitoChatId(originChatId)) return { storedId: undefined, content: '', aborted: true }
   if (!startedInBackground) store.addNode(streamingMessage, params.parentNodeId, 'streaming')
 
   // 2. Reuse the controller the caller installed when it took the streaming
@@ -227,6 +258,7 @@ export async function executeStream(params: StreamParams): Promise<StreamResult>
   // Tool status, citations and generated images, shown live on the node.
   const extrasCollector = createReplyExtrasCollector({
     creds: params.creds,
+    incognito: isIncognitoChatId(params.chatId),
     onUpdate: (extras) => {
       if (chatSwitched()) return
       const s = useMessageGraphStore.getState()
@@ -248,6 +280,7 @@ export async function executeStream(params: StreamParams): Promise<StreamResult>
       cachedSummary: params.cachedSummary,
       systemPrompt: params.systemPrompt,
       tools: params.tools,
+      chatSettings: incognitoChatSettings(params.chatId),
       signal: abortController.signal,
       onStart: (meta) => {
         generationId = meta?.generationId
@@ -472,6 +505,30 @@ export async function executeStream(params: StreamParams): Promise<StreamResult>
 // Shared streaming node finalization
 // ---------------------------------------------------------------------------
 
+type FinalizeResult = { storedId: string; has_siblings?: boolean; is_fork?: boolean }
+
+/**
+ * finalizeStreamedNode for an incognito chat: the reply is kept in the graph as it is, under its client id. A reply
+ * whose chat has ended (another chat opened, the page's incognito chat discarded) goes nowhere.
+ */
+function keepIncognitoReply(
+  opts: { chatId: string; clientId: string; content: string; parentId?: string | null; clearStreaming?: boolean },
+  extras: MessageExtras,
+  abortController: AbortController | null,
+): FinalizeResult | null {
+  const gs = useMessageGraphStore.getState()
+  if (gs.chatId !== opts.chatId || !gs.nodes.has(opts.clientId)) {
+    if (opts.clearStreaming && gs.chatId === opts.chatId) gs.setStreaming(idleTeardown(abortController))
+    return null
+  }
+  gs.updateNodeMessage(opts.clientId, { content: opts.content, ...extras })
+  gs.updateNodeStatus(opts.clientId, 'stored')
+  recountBranchFlagsUnder(gs.nodes.get(opts.clientId)?.parentId ?? null)
+  if (opts.clearStreaming) gs.setStreaming(idleTeardown(abortController))
+  const kept = useMessageGraphStore.getState().nodes.get(opts.clientId)?.message
+  return { storedId: opts.clientId, has_siblings: kept?.has_siblings, is_fork: kept?.is_fork }
+}
+
 /** Encrypt, store, and finalize a streamed message node in the graph. */
 export async function finalizeStreamedNode(opts: {
   chatId: string
@@ -495,12 +552,13 @@ export async function finalizeStreamedNode(opts: {
    * teardown here. Omitted = `null`, which only matches an idle session.
    */
   abortController?: AbortController | null
-}): Promise<{ storedId: string; has_siblings?: boolean; is_fork?: boolean } | null> {
+}): Promise<FinalizeResult | null> {
   const abortController = opts.abortController ?? null
   const preCheck = useMessageGraphStore.getState()
   if (!preCheck.nodes.has(opts.clientId) && preCheck.chatId === opts.chatId && preCheck.streaming.chatId === opts.chatId) return null
 
   const extras = opts.extras ? extrasOf(opts.extras) : {}
+  if (isIncognitoChatId(opts.chatId)) return keepIncognitoReply(opts, extras, abortController)
   const encrypted = await encryptMessageContent(opts.content, extras, opts.creds, { chatId: opts.chatId, messageId: opts.clientId })
   const fileIds = referencedFileIds(extras)
 
@@ -745,6 +803,7 @@ export async function executeContinueStream(params: ContinueStreamParams): Promi
       cachedSummary: params.cachedSummary,
       continueFinalMessage: params.mode === 'api' ? true : undefined,
       systemPrompt: params.systemPrompt,
+      chatSettings: incognitoChatSettings(params.chatId),
       signal: abortController.signal,
       onContextStats: (stats) => params.onContextStats?.(stats),
       onChunk: (chunk) => {
@@ -837,21 +896,24 @@ export async function executeContinueStream(params: ContinueStreamParams): Promi
   }
 
   try {
-    const encrypted = await encryptMessageContent(combinedContent, originalExtras, params.creds, { chatId: originChatId, messageId: params.existingMessageId })
+    // An incognito chat keeps the continued text in the graph only.
+    if (!isIncognitoChatId(originChatId)) {
+      const encrypted = await encryptMessageContent(combinedContent, originalExtras, params.creds, { chatId: originChatId, messageId: params.existingMessageId })
 
-    if (abortController.signal.aborted && !shouldKeepPartial()) {
-      if (!chatSwitched()) restoreOriginal()
-      else useMessageGraphStore.getState().setStreaming(idleTeardown(abortController))
-      return { content: originalContent, aborted: true, abortController }
+      if (abortController.signal.aborted && !shouldKeepPartial()) {
+        if (!chatSwitched()) restoreOriginal()
+        else useMessageGraphStore.getState().setStreaming(idleTeardown(abortController))
+        return { content: originalContent, aborted: true, abortController }
+      }
+
+      await api.updateMessage(params.existingMessageId, {
+        encrypted_content: encrypted.encryptedContent,
+        iv: encrypted.iv,
+        salt: encrypted.salt,
+        enc_version: encrypted.enc_version,
+        assert_leaf: true,
+      })
     }
-
-    await api.updateMessage(params.existingMessageId, {
-      encrypted_content: encrypted.encryptedContent,
-      iv: encrypted.iv,
-      salt: encrypted.salt,
-      enc_version: encrypted.enc_version,
-      assert_leaf: true,
-    })
 
     const gs = useMessageGraphStore.getState()
     if (gs.chatId === originChatId) {

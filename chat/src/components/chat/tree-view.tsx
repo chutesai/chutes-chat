@@ -203,9 +203,11 @@ function NodeDetail({ messageId, onClose, actions, busy, expandReasoning }: {
             <StepForward className="h-3.5 w-3.5" strokeWidth={1.75} /> Continue
           </SmallButton>
         ) : null}
-        <SmallButton disabled={busy} onClick={() => void actions.onFork(messageId)}>
-          <GitFork className="h-3.5 w-3.5" strokeWidth={1.75} /> Fork
-        </SmallButton>
+        {actions.onFork ? (
+          <SmallButton disabled={busy} onClick={() => void actions.onFork?.(messageId)}>
+            <GitFork className="h-3.5 w-3.5" strokeWidth={1.75} /> Fork
+          </SmallButton>
+        ) : null}
         <SmallButton variant="ghost" disabled={busy} onClick={() => void actions.onDelete(messageId)}>
           <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} /> Delete
         </SmallButton>
@@ -235,8 +237,8 @@ export function TreeView({ chatId, ...actionProps }: TreeViewProps) {
     onDeleteSiblings: (id, dir) => actionsRef.current.onDeleteSiblings(id, dir),
     onSwitchBranch: (id) => actionsRef.current.onSwitchBranch(id),
     onViewHistory: (id) => actionsRef.current.onViewHistory(id),
-    onFork: (id) => actionsRef.current.onFork(id),
-  }), [])
+    onFork: actionProps.onFork ? (id) => actionsRef.current.onFork?.(id) : undefined,
+  }), [Boolean(actionProps.onFork)]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Metadata-first full tree load on open.
   useEffect(() => {

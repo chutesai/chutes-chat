@@ -2,6 +2,8 @@ import React from 'react'
 import * as api from '@/lib/api'
 import { auth } from '@/lib/auth'
 import { applyChatModelSettings, snapshotModelSettings } from '@/lib/chat-settings'
+import { isIncognitoChatId, newIncognitoChat } from '@/lib/incognito'
+import { discardIncognitoData } from '@/lib/incognito-cleanup'
 import { createChat, deleteChat, fetchChat, renameChat, MAX_TITLE_LENGTH } from '@/lib/chat-actions'
 import { clearAllDrafts } from '@/lib/hooks/useDraftState'
 import { loadModelFallbackNotices, planModelFallback, saveModelFallbackNotices } from '@/lib/model-fallback'
@@ -72,7 +74,8 @@ function useTheme(theme: ThemeMode, fontSize: number) {
 /**
  * The signed-in, unlocked app: wires message operations to the stores and
  * dialogs, loads settings, models and the chat list, and owns which chat
- * is open (`?c=<id>`).
+ * is open (`?c=<id>`), and whether the new chat is incognito (lib/incognito.ts:
+ * never stored, never in the URL or the chat list, gone once left).
  */
 export function ChatApp() {
   const { user, readyEpoch, signOut } = useEncryption()
@@ -84,8 +87,12 @@ export function ChatApp() {
   const modelsLoaded = usePreferencesStore((s) => s.modelsLoaded)
   const availableModels = usePreferencesStore((s) => s.availableModels)
   const [openingChat, setOpeningChat] = React.useState(false)
+  // A stored chat is being created for the new-chat screen's first message: the incognito switch waits.
+  const [creatingChat, setCreatingChat] = React.useState(false)
   const [searchOpen, setSearchOpen] = React.useState(false)
   const [billingError, setBillingError] = React.useState<api.SseErrorKind | null>(null)
+  // On for the new-chat screen once the user turns incognito on, and for the incognito chat its first message starts.
+  const [incognito, setIncognito] = React.useState(false)
   const openSeq = React.useRef(0)
   useTheme(ui.theme, ui.font_size)
 
@@ -147,6 +154,16 @@ export function ChatApp() {
     setOpsReady(true)
   }, [dialogs])
 
+  // A stored chat became the open one (its first message, or a chat opened while the switch was pressed): the switch
+  // goes off, and whatever the incognito composer held is dropped.
+  React.useEffect(() => {
+    if (currentChat && !isIncognitoChatId(currentChat.id)) {
+      setIncognito(false)
+      discardIncognitoData()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentChat?.id])
+
   // Plaintext lives only in memory: drop it when the app unmounts (lock,
   // sign-out), and drop the local drafts on sign-out.
   React.useEffect(() => {
@@ -154,6 +171,7 @@ export function ChatApp() {
     return () => {
       unsubscribe()
       useMessageGraphStore.getState().reset()
+      discardIncognitoData()
       useChatListStore.getState().reset()
       useUserSettingsStore.getState().reset()
       useMessageSelectionStore.getState().exit()
@@ -171,17 +189,34 @@ export function ChatApp() {
     applyChatModelSettings(chatSettings, settings.defaultModelSettings, settings.contextDefaults, settings.modelPresets)
   }, [])
 
+  /**
+   * Leave the open chat (or the new-chat screen). A reply still streaming in a stored chat finishes and is stored
+   * there; an incognito chat has nowhere to put one, so its calls are stopped. Whatever incognito kept in memory (the
+   * chat, its files, the composer's incognito files) is discarded.
+   */
+  const leaveOpenChat = React.useCallback(() => {
+    const graph = useMessageGraphStore.getState()
+    if (isIncognitoChatId(graph.chatId)) {
+      graph.reset()
+      const prefs = usePreferencesStore.getState()
+      prefs.set({ toolsByChat: Object.fromEntries(Object.entries(prefs.toolsByChat).filter(([key]) => !isIncognitoChatId(key))) })
+    } else {
+      graph.reset({ keepInFlightStream: true })
+    }
+    discardIncognitoData()
+    setIncognito(false)
+  }, [])
+
   const startNewChat = React.useCallback(() => {
     openSeq.current += 1
     setOpeningChat(false)
     useImageGenerationStore.getState().reset()
-    // A reply still streaming in the chat being left finishes and is stored there.
-    useMessageGraphStore.getState().reset({ keepInFlightStream: true })
+    leaveOpenChat()
     applyDefaults(null)
     // A new chat starts with every tool off.
     usePreferencesStore.getState().selectChatTools(NEW_CHAT_TOOLS_KEY, { fresh: true })
     writeChatParam(null)
-  }, [applyDefaults])
+  }, [applyDefaults, leaveOpenChat])
 
   const openChat = React.useCallback(async (chatId: string): Promise<boolean> => {
     if (!creds) return false
@@ -196,8 +231,7 @@ export function ChatApp() {
     writeChatParam(chatId)
     // Show the list's copy right away (title), then the full chat.
     const listed = useChatListStore.getState().findChat(chatId)
-    // A reply still streaming in the chat being left finishes and is stored there.
-    graph.reset({ keepInFlightStream: true })
+    leaveOpenChat()
     if (listed) useMessageGraphStore.getState().setCurrentChat(listed)
     try {
       const chat = await fetchChat(chatId, creds)
@@ -215,7 +249,7 @@ export function ChatApp() {
     } finally {
       if (seq === openSeq.current) setOpeningChat(false)
     }
-  }, [creds, applyDefaults, dialogs, startNewChat])
+  }, [creds, applyDefaults, dialogs, startNewChat, leaveOpenChat])
 
   /**
    * The new chat a "Chat with this model" link asked for: that chat model, or image mode with that image model. A
@@ -314,7 +348,8 @@ export function ChatApp() {
     const plan = planModelFallback({
       selected: prefs.selectedModel,
       available: availableModels,
-      chatId: currentChat?.id,
+      // An incognito chat's model is swapped quietly: its notice would be remembered in this browser's storage.
+      chatId: isIncognitoChatId(currentChat?.id) ? null : currentChat?.id,
       chatModel: currentChat?.model_settings?.model,
       defaultModel: useUserSettingsStore.getState().defaultModelSettings?.model,
       notified: fallbackNotices.current,
@@ -328,6 +363,17 @@ export function ChatApp() {
   }, [modelsLoaded, availableModels, currentChat?.id, currentChat?.model_settings?.model, user, dialogs])
 
   const createChatForFirstMessage = React.useCallback(async (): Promise<Chat | null> => {
+    if (incognito) {
+      // In memory only: no request, no URL, no chat list entry.
+      const chat = newIncognitoChat(snapshotModelSettings())
+      openSeq.current += 1
+      usePreferencesStore.getState().selectChatTools(chat.id, { carryOver: true })
+      const graph = useMessageGraphStore.getState()
+      graph.setCurrentChat(chat)
+      graph.loadChat(chat.id, [], null)
+      return chat
+    }
+    setCreatingChat(true)
     try {
       const chat = await createChat(snapshotModelSettings())
       openSeq.current += 1
@@ -341,8 +387,36 @@ export function ChatApp() {
     } catch (err) {
       dialogs.showAlert(err instanceof Error ? err.message : 'Failed to create the chat.', { type: 'error' })
       return null
+    } finally {
+      setCreatingChat(false)
     }
-  }, [dialogs])
+  }, [dialogs, incognito])
+
+  /**
+   * The incognito switch, on the new-chat screen (the model and tools picked there stay): on makes the next chat
+   * incognito; off before the first message drops what its composer kept, and off in an incognito chat ends it (after
+   * asking, once it has messages).
+   */
+  const toggleIncognito = React.useCallback(async () => {
+    if (!incognito) {
+      setIncognito(true)
+      return
+    }
+    const graph = useMessageGraphStore.getState()
+    if (!isIncognitoChatId(graph.chatId)) {
+      discardIncognitoData()
+      setIncognito(false)
+      return
+    }
+    if (graph.nodes.size > 0) {
+      const ok = await dialogs.showConfirm(
+        'End this incognito chat? Its messages are gone once it ends.',
+        { title: 'End incognito chat', confirmText: 'End chat', type: 'warning' },
+      )
+      if (!ok) return
+    }
+    startNewChat()
+  }, [incognito, startNewChat, dialogs])
 
   const rename = React.useCallback(async (chatId: string) => {
     if (!creds) return
@@ -463,6 +537,9 @@ export function ChatApp() {
         creds={creds}
         loading={openingChat}
         onCreateChat={createChatForFirstMessage}
+        incognito={incognito}
+        onToggleIncognito={() => void toggleIncognito()}
+        incognitoLocked={creatingChat}
         onOpenChat={(id) => void openChat(id)}
         onRenameChat={(id) => void rename(id)}
         onDuplicateChat={(id) => void duplicate(id)}

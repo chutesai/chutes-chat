@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs'
 import type { Browser, Page, Request, TestInfo } from '@playwright/test'
 import { test, expect } from './fixtures'
-import { BASE_URL, getComposer, getGraphSnapshot, signInWithTestLoginAndSetPin, stopButton, submitMessage, uniqueSuffix, waitForAssistantStore, waitForGenerationToSettle } from './helpers'
+import { API_URL, BASE_URL, getAccessToken, getComposer, getGraphSnapshot, signInWithTestLoginAndSetPin, stopButton, submitMessage, uniqueSuffix, waitForAssistantStore, waitForGenerationToSettle } from './helpers'
 import { pickModel } from './chat-test-utils'
 import { lastMessage } from './media-helpers'
 
@@ -151,6 +151,41 @@ test('a TEE chat runs end to end encrypted: only ciphertext leaves the browser, 
     await expect(lastMessage(page, 'assistant').getByTestId('e2e-badge')).toBeVisible({ timeout: 30_000 })
     // The title came from an end-to-end encrypted call to the title model too.
     await expect(page.locator('header button[title="Rename chat"]')).toContainText('echo:', { timeout: 30_000 })
+  } finally {
+    await close()
+  }
+})
+
+test('an incognito chat with a TEE model runs end to end encrypted and stores nothing', async ({ browser }, testInfo) => {
+  const { page, close } = await cohortPage(browser, testInfo)
+  try {
+    const requests = recordRequests(page)
+    const token = await getAccessToken(page)
+    await pickModel(page, 'Model', STUB_MODEL)
+    await page.getByTestId('incognito-toggle').click()
+    await expect(page.getByTestId('incognito-indicator')).toBeVisible()
+    await expect(page.getByTestId('chat-eyebrow')).toHaveText('Incognito chat · end-to-end encrypted')
+    await expect(page.getByTestId('e2e-status')).toHaveAttribute('data-privacy', 'e2e')
+
+    const secret = `incognito private ${uniqueSuffix()}`
+    await send(page, secret)
+    const reply = lastMessage(page, 'assistant')
+    await expect(reply).toContainText(`echo: ${secret}`, { timeout: 60_000 })
+    await waitForGenerationToSettle(page)
+    await expect(reply.getByTestId('e2e-badge')).toBeVisible()
+
+    // The relay carried ciphertext only; nothing was stored, titled or sent to the plaintext route.
+    expect(invokes(requests).length).toBeGreaterThan(0)
+    expect(bodiesContain(requests, secret)).toEqual([])
+    const writes = requests.filter((request) => request.method() !== 'GET').map((request) => new URL(request.url()).pathname)
+    expect(writes.filter((path) => /\/api\/chat\/(messages\/(store|send)|chats|files|titles)/.test(path))).toEqual([])
+    const chats = await page.request.get(`${API_URL}/chats/`, { headers: { 'X-CSRF-Token': token } })
+    expect(await chats.json()).toEqual([])
+
+    await page.reload()
+    await expect(getComposer(page)).toBeEnabled({ timeout: 60_000 })
+    await expect(page.getByTestId('chat-main')).not.toContainText(secret)
+    await expect(page.getByTestId('incognito-indicator')).toHaveCount(0)
   } finally {
     await close()
   }

@@ -133,6 +133,18 @@ export function rememberAttachmentContent(fileId: string, content: { text?: stri
   if (content.dataUrl) rememberImage(fileId, content.dataUrl)
 }
 
+/** Forget what these files send (an incognito chat's, when it ends). */
+export function forgetAttachmentContent(fileIds: Iterable<string>): void {
+  for (const fileId of fileIds) {
+    textCache.delete(fileId)
+    const image = imageCache.get(fileId)
+    if (image !== undefined) {
+      imageCache.delete(fileId)
+      imageCacheBytes -= image.length
+    }
+  }
+}
+
 export function clearAttachmentContent(): void {
   contentGeneration += 1
   textCache.clear()
@@ -228,12 +240,14 @@ export interface ReadyAttachment {
 /**
  * Read a file, build what the model is sent (inlined text, PDF text, an
  * image data URL), make a thumbnail (images, PDFs), then encrypt and upload
- * it and its thumbnail. Throws a user-facing Error on failure.
+ * it and its thumbnail (`incognito`: keep both in this page's memory
+ * instead). Throws a user-facing Error on failure.
  */
 export async function prepareAndUploadAttachment(
   file: File,
   creds: EncryptionCredentials,
   signal?: AbortSignal,
+  options: { incognito?: boolean } = {},
 ): Promise<ReadyAttachment> {
   const rejection = attachmentRejection(file)
   if (rejection) throw new Error(rejection)
@@ -280,6 +294,7 @@ export async function prepareAndUploadAttachment(
     thumbnail,
     creds,
     signal,
+    incognito: options.incognito,
   })
   const attachment: MessageAttachment = {
     file_id: uploaded.file_id,

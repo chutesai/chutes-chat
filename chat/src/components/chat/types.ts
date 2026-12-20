@@ -18,8 +18,8 @@ export interface ConversationActions {
   onSwitchBranch: (messageId: string) => void | Promise<void>
   /** Open the "all versions at this point" modal. */
   onViewHistory: (messageId: string) => void
-  /** Start a new chat holding the path up to and including this message. */
-  onFork: (messageId: string) => void | Promise<void>
+  /** Start a new chat holding the path up to and including this message (none in an incognito chat). */
+  onFork?: (messageId: string) => void | Promise<void>
   /** Edit a message (opens the editor). */
   onEdit?: (messageId: string) => void
   /** Share the branch up to this message as a private link. */

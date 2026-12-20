@@ -37,12 +37,12 @@ describe('/send tool frames', () => {
     let done = ''
     await sendMessage({
       chatId: 'c', message: 'm', messageHistory: [{ role: 'user', content: [{ type: 'text', text: 'hi' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AA' } }] }],
-      model: 'tool-model', maxTokens: 10, tools: { web_search: true },
+      model: 'tool-model', maxTokens: 10, tools: { web_search: true, generate_image: true, image_model: 'img', image_edit_model: 'edit' },
       onToolStatus: (f) => tools.push(f), onCitations: (s) => citations.push(...s), onImage: (f) => images.push(f),
       onChunk: () => {}, onDone: (full) => { done = full }, onError: (e) => { throw new Error(e) },
     })
     const body = JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body))
-    expect(body.tools).toEqual({ web_search: true, generate_image: false })
+    expect(body.tools).toEqual({ generate_image: true, image_model: 'img', image_edit_model: 'edit' })
     expect(body.message_history[0].content[1]).toEqual({ type: 'image_url', image_url: { url: 'data:image/png;base64,AA' } })
     expect(tools).toEqual([
       { tool: 'web_search', query: 'q', status: 'running' },
@@ -58,6 +58,14 @@ describe('/send tool frames', () => {
     const fetchMock = vi.fn(async () => sseResponse([{ type: 'done', full_response: '' }]))
     vi.stubGlobal('fetch', fetchMock)
     await sendMessage({ chatId: 'c', message: 'm', messageHistory: [], model: 'x', maxTokens: 1, tools: { web_search: false }, onChunk: () => {}, onDone: () => {}, onError: () => {} })
+    const body = JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body))
+    expect(body).not.toHaveProperty('tools')
+  })
+
+  it('never asks /send for web search, which runs only in the end-to-end encrypted tool loop', async () => {
+    const fetchMock = vi.fn(async () => sseResponse([{ type: 'done', full_response: '' }]))
+    vi.stubGlobal('fetch', fetchMock)
+    await sendMessage({ chatId: 'c', message: 'm', messageHistory: [], model: 'x', maxTokens: 1, tools: { web_search: true, generate_image: false, image_model: 'img' }, onChunk: () => {}, onDone: () => {}, onError: () => {} })
     const body = JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body))
     expect(body).not.toHaveProperty('tools')
   })

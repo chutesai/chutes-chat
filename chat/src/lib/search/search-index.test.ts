@@ -181,6 +181,18 @@ describe('search controller', () => {
     expect(index!.search('platypus').map((h) => h.messageId)).toEqual(['m7'])
   })
 
+  it('never indexes an incognito chat, while it is open or when it is left', async () => {
+    const index = await startLocalSearch({ userId: USER }, { backfill: false, syncDelayMs: 0 })
+    const graph = useMessageGraphStore.getState()
+    const chatId = 'incognito-5d1c9a2e-0f4b-4e8e-9a51-6b7f2c3d4e5f'
+    graph.setCurrentChat({ id: chatId, title: null })
+    graph.loadChat(chatId, [msg('i1', chatId, 'ocelot whispers')], 'i1')
+    await new Promise((r) => setTimeout(r, 10))
+    expect(index!.search('ocelot')).toEqual([])
+    graph.reset()
+    expect(index!.search('ocelot')).toEqual([])
+  })
+
   it('backfills each chat’s active path newest first, skipping chats already indexed', async () => {
     const enc = async (text: string, ctx: AadContext) => (await EncryptionService.encryptMessage(text, USER, ctx))
     const rows = await Promise.all([

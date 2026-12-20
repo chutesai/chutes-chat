@@ -9,13 +9,15 @@
  *   a chat switch isn't a delete);
  * - a background backfill decrypts each chat's active path, newest chats
  *   first, paced, paused while the tab is hidden, and stoppable;
- * - everything is dropped on sign-out and PIN reset (auth cleared).
+ * - everything is dropped on sign-out and PIN reset (auth cleared);
+ * - an incognito chat is never indexed (lib/incognito.ts).
  */
 
 import { create } from 'zustand'
 import * as api from '@/lib/api'
 import { auth } from '@/lib/auth'
 import { useChatListStore, decryptChatTitle } from '@/lib/stores/chatListStore'
+import { isIncognitoChatId } from '@/lib/incognito'
 import { useMessageGraphStore } from '@/lib/stores/messageGraphStore'
 import type { Message } from '@/lib/types'
 import { decryptMessages, type EncryptionCredentials } from '@/lib/utils/encryptionHelper'
@@ -136,7 +138,7 @@ function indexGraph(
   s: { chatId: string | null; nodes: ReturnType<typeof useMessageGraphStore.getState>['nodes'] } = useMessageGraphStore.getState(),
 ) {
   const chatId = s.chatId
-  if (!chatId) return
+  if (!chatId || isIncognitoChatId(chatId)) return
   const batch: Message[] = []
   for (const node of s.nodes.values()) {
     if (node.status !== 'stored' || node.contentLoaded === false) continue
