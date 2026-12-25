@@ -85,7 +85,9 @@ export function imagePlaceholder(label: string): string {
 }
 
 function generatedImagesText(images: MessageImage[] | undefined): string {
-  return (images ?? []).map((image) => imagePlaceholder(image.prompt?.trim() || 'generated image')).join('\n')
+  return (images ?? []).map((image) => (image.mime?.startsWith('video/')
+    ? `[video: ${image.prompt?.trim() || 'generated video'}]`
+    : imagePlaceholder(image.prompt?.trim() || 'generated image'))).join('\n')
 }
 
 function joinText(...pieces: Array<string | undefined>): string {

@@ -44,6 +44,9 @@ describe('safeDownloadName', () => {
     expect(safeDownloadName('run.bat', { kind: 'text', mime: 'text/plain' })).toBe('run.bat.txt')
     expect(safeDownloadName('index.html', { kind: 'text', mime: 'text/html' })).toBe('index.html.txt')
     expect(safeDownloadName('blob', { mime: 'application/x-msdownload' })).toBe('blob.bin')
+    expect(safeDownloadName('video.webm', { kind: 'video', mime: 'video/webm' })).toBe('video.webm')
+    expect(safeDownloadName('clip.html', { kind: 'video', mime: 'video/mp4' })).toBe('clip.html.mp4')
+    expect(safeDownloadName('clip', { mime: 'video/webm' })).toBe('clip.webm')
     expect(safeDownloadName('pic.exe', { mime: 'image/png' })).toBe('pic.exe.png')
   })
 
@@ -58,7 +61,7 @@ describe('safeDownloadName', () => {
         {},
       ]) {
         const out = safeDownloadName(name, options)
-        expect(out, `${JSON.stringify(name)} ${JSON.stringify(options)}`).toMatch(/\.(png|jpg|webp|gif|avif|pdf|txt|md|csv|json|bin)$/)
+        expect(out, `${JSON.stringify(name)} ${JSON.stringify(options)}`).toMatch(/\.(png|jpg|webp|gif|avif|mp4|webm|pdf|txt|md|csv|json|bin)$/)
       }
     }
   })

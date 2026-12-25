@@ -19,7 +19,7 @@
     "test": "vitest run worker src/lib vms/worker vms/src/lib --exclude 'chat/**' && pnpm test:chat",
     "test:chat": "vitest run --config chat/vitest.config.mts",
     "test:chat:e2e": "playwright test --config chat/e2e/playwright.config.ts",
-    "build": "node scripts/models/refresh.mjs --check && node scripts/generate-api-reference.mjs --check && astro build && node scripts/migration/build-development.mjs && node scripts/news/live-markup.mjs dist",
+    "build": "node scripts/models/refresh.mjs --check && node scripts/generate-api-reference.mjs --check && astro build && node scripts/migration/build-development.mjs && node scripts/news/live-markup.mjs dist && node scripts/check-link-marks.mjs dist && node scripts/check-private-pages.mjs dist",
     "build:production-preview": "node scripts/migration/build-production-preview.mjs",
     "build:vms": "astro build --config astro.vms.config.mjs",
     "build:chat": "astro build --config astro.chat.config.mjs && node chat/scripts/check-e2e-bundle.mjs chat/dist && node chat/scripts/chat-manifest.mjs chat/dist",

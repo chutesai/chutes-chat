@@ -26,6 +26,8 @@ import { applyThemeMode } from '@/lib/theme'
 import type { EncryptionCredentials } from '@/lib/utils/encryptionHelper'
 import { webSearchAvailable } from '@/lib/encryption-bootstrap'
 import { useEncryption } from '../encryption-provider'
+import { chatsWithVideos, SIGN_OUT_WARNING } from '@/lib/pending-video-jobs'
+import { useMediaJobStore } from '@/lib/stores/mediaJobStore'
 import { useDialogs } from '../dialogs'
 import { cn } from '../ui'
 import { ChatInterface } from './chat-interface'
@@ -81,6 +83,14 @@ export function ChatApp() {
   const { user, readyEpoch, signOut } = useEncryption()
   const dialogs = useDialogs()
   const creds = React.useMemo<EncryptionCredentials | null>(() => (user ? { userId: user.id } : null), [user])
+  const videoJobs = useMediaJobStore((s) => s.jobs)
+  // The chats with a video to come, looked up again when a job starts or ends.
+  const videoChats = React.useMemo(() => (user ? chatsWithVideos(user.id, true) : new Set<string>()), [user, videoJobs])
+  // Signing out forgets the video jobs kept in this browser.
+  const leave = async () => {
+    if (user && chatsWithVideos(user.id).size > 0 && !await dialogs.showConfirm(SIGN_OUT_WARNING, { title: 'Sign out', confirmText: 'Sign out', type: 'warning' })) return
+    await signOut()
+  }
   const currentChat = useMessageGraphStore((s) => s.currentChat)
   const sidebarOpen = usePreferencesStore((s) => s.sidebarOpen)
   const ui = usePreferencesStore((s) => s.chatUISettings)
@@ -521,7 +531,8 @@ export function ChatApp() {
                 setSearchOpen(true)
                 closeSidebarOnMobile()
               }}
-              onSignOut={() => void signOut()}
+              videoChats={videoChats}
+              onSignOut={() => void leave()}
               onClose={() => usePreferencesStore.getState().set({ sidebarOpen: false })}
               onThemeChange={(theme) => {
                 saveThemePreference(theme).catch(() => {

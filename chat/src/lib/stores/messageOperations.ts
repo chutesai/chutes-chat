@@ -33,12 +33,16 @@ import {
   encryptText,
   type EncryptionCredentials,
 } from '@/lib/utils/encryptionHelper'
-import { extrasOf, isImageReply, referencedFileIds, type DecodedMessageContent, type E2ERecord, type MessageAttachment, type MessageExtras, type MessageImage } from '@/lib/message-payload'
+import { extrasOf, isGeneratedVideo, isImageReply, referencedFileIds, type DecodedMessageContent, type E2ERecord, type MessageAttachment, type MessageExtras, type MessageImage } from '@/lib/message-payload'
 import { resolveImageDataUrl } from '@/lib/attachments'
-import { uploadEncryptedFile } from '@/lib/file-upload'
+import { isPhone, MAX_VIDEO_BYTES, PHONE_VIDEO_BYTES, uploadEncryptedFile } from '@/lib/file-upload'
+import { downloadUntil, EarlierJobEnded, FINISHED_ANYWAY, followVideoJob, MediaJobError, runVideoJob, videoArtifact } from '@/lib/media-jobs'
+import { describeMediaPrice } from '@/lib/media-pricing'
+import { forgetVideoJob, holdVideoJob, keepVideoJob, pendingVideoJobs, RESULT_HOURS, updateVideoJob, type PendingVideoJob } from '@/lib/pending-video-jobs'
 import { inspectImage } from '@/lib/media'
 import { base64ToBytes } from '@/lib/utils/base64'
-import { useImageGenerationStore } from './imageGenerationStore'
+import { useImageGenerationStore, type VideoChoice } from './imageGenerationStore'
+import { useMediaJobStore } from './mediaJobStore'
 import { emitMessagesDeleted } from '@/lib/search/search-events'
 import {
   findLeaf,
@@ -77,6 +81,7 @@ import {
   recountBranchFlagsUnder,
   type ContinueMode,
 } from './streamingHandler'
+import { usePreferencesStore } from './preferencesStore'
 import { useUserSettingsStore } from './userSettingsStore'
 
 // ---------------------------------------------------------------------------
@@ -1262,6 +1267,7 @@ export async function rerollMessage(messageId: string, options?: { discardOrigin
   const imageTarget = _imageRegenerationTarget(store.nodes, targetNode)
   if (imageTarget) {
     try {
+      if (imageTarget.video && !await d.showConfirm(_againQuestion(imageTarget.model, imageTarget.video), { title: 'Make this video again', confirmText: 'Make it again' })) return
       await _runImageGeneration({
         chatId,
         parentId: imageTarget.parentId,
@@ -1271,6 +1277,7 @@ export async function rerollMessage(messageId: string, options?: { discardOrigin
         isReroll: imageTarget.isReroll,
         controller: rerollLockController,
         creds,
+        video: imageTarget.video,
       })
     } finally {
       const gs = useMessageGraphStore.getState()
@@ -1400,13 +1407,39 @@ interface ImageGenerationRun {
   controller: AbortController
   creds: EncryptionCredentials
   size?: string
+  /** A video run (video mode) and its choices. */
+  video?: VideoChoice
+  /** Wait for this video job instead of starting another. */
+  resumeJobId?: string
+  /** A video run's request id (a retry of the same request sends it again). */
+  requestId?: string
+  /** Save a video on a phone however large it is (the user asked for it). */
+  saveLarge?: boolean
+  /** The user had asked to stop this job: say that it was finished anyway. */
+  finishedAnyway?: boolean
+}
+
+type RegenerationTarget = {
+  parentId: string
+  prompt: string
+  model: string
+  inputs: MessageAttachment[]
+  isReroll: boolean
+  video?: VideoChoice
+}
+
+/** A stored generated item's choices, to repeat them. */
+function _choicesOf(item: MessageImage): Pick<RegenerationTarget, 'video'> {
+  return isGeneratedVideo(item)
+    ? { video: { duration: item.duration, resolution: item.resolution, aspect_ratio: item.aspect_ratio, ...(item.sound !== undefined ? { sound: item.sound } : {}) } }
+    : {}
 }
 
 /** What regenerating `node` means when it is (or answers with) an image reply; null otherwise. */
 function _imageRegenerationTarget(
   nodes: Map<string, MessageNode>,
   node: MessageNode,
-): { parentId: string; prompt: string; model: string; inputs: MessageAttachment[]; isReroll: boolean } | null {
+): RegenerationTarget | null {
   const message = node.message
   if (message.sender === 'assistant') {
     if (!isImageReply(message)) return null
@@ -1420,6 +1453,7 @@ function _imageRegenerationTarget(
       model: image.model || message.model || '',
       inputs: (user?.attachments ?? []).filter((a) => a.kind === 'image'),
       isReroll: true,
+      ..._choicesOf(image),
     }
   }
   // A user message whose replies are image replies: generate another one.
@@ -1431,13 +1465,47 @@ function _imageRegenerationTarget(
     model: reply.images![0].model || reply.model || '',
     inputs: (message.attachments ?? []).filter((a) => a.kind === 'image'),
     isReroll: true,
+    ..._choicesOf(reply.images![0]),
   }
 }
 
+/** What another version of a video costs, before it is made. */
+function _againQuestion(model: string, video: VideoChoice): string {
+  const pricing = usePreferencesStore.getState().mediaModels.find((m) => m.id === model)?.pricing
+  const price = describeMediaPrice(pricing, video)
+  return `This makes a new video and charges it to your Chutes balance.${price ? ` ${price}.` : ''}`
+}
+
+const _refusedBilling = (err: unknown) => (err as { status?: number })?.status === 402 && !(err instanceof MediaJobError)
+
 function _describeImageError(err: unknown): string {
-  if ((err as { status?: number })?.status === 402) return 'Your Chutes balance is too low, or this app can\'t bill your Chutes account right now.'
+  // A refused start; a refused read of a job says nothing about the balance.
+  if (_refusedBilling(err)) return 'Your Chutes balance is too low, or this app can\'t bill your Chutes account right now.'
   if (err instanceof Error && err.message) return err.message
-  return 'Image generation failed.'
+  return 'Generation failed.'
+}
+
+const _megabytes = (size: number) => Math.round(size / (1024 * 1024))
+
+/** "This video has 300 MB, more than the 200 MB a chat stores. Download it until Jan 2, 3:04 AM." */
+function _tooLargeMessage(size: number, expiresAt: string | null | undefined): string {
+  return `This video has ${_megabytes(size)} MB, more than the ${_megabytes(MAX_VIDEO_BYTES)} MB a chat stores. ${`Download it ${downloadUntil(expiresAt)}`.trimEnd()}.`
+}
+
+/** "The video couldn't be saved here. Download it until Jan 2, 3:04 AM." */
+function _unsavedMessage(err: unknown, expiresAt: string | null): string {
+  const large = err instanceof api.ArtifactTooLargeError ? _megabytes(err.size) : 0
+  const download = `Download it ${downloadUntil(expiresAt)}`.trimEnd()
+  // The server's own words when the storage is full or the video is too large for it.
+  const why = (err as { status?: number })?.status === 413 && err instanceof Error ? ` ${err.message}` : ''
+  if (large) return `This video has ${large} MB, which may be too much for this phone to save here. ${download}, or try to save it here.`
+  return `The video couldn’t be saved here.${why} ${download}.`
+}
+
+async function _runImageGeneration(run: ImageGenerationRun): Promise<boolean> {
+  const outcome = await _runOnce(run)
+  // The answer to this request was lost, and the job it had started failed since: this click asks for a new one.
+  return outcome === 'ended before' ? await _runOnce({ ...run, requestId: undefined }) === true : outcome
 }
 
 /**
@@ -1446,15 +1514,25 @@ function _describeImageError(err: unknown): string {
  * text). On failure the placeholder goes away and the error is kept for a
  * Retry with the same model.
  */
-async function _runImageGeneration(run: ImageGenerationRun): Promise<boolean> {
+async function _runOnce(run: ImageGenerationRun): Promise<boolean | 'ended before'> {
   const d = deps()
   const { chatId, controller } = run
   const store = useMessageGraphStore.getState()
   if (store.chatId !== chatId || !run.model) return false
+  const isVideo = Boolean(run.video)
+  const requestId = run.requestId ?? crypto.randomUUID()
+  const userId = run.creds.userId
+  // Another tab with this chat open follows the same job: it stores the video.
+  const release = isVideo ? await holdVideoJob(requestId) : null
+  if (isVideo && !release) return false
+  if (useMessageGraphStore.getState().chatId !== chatId || controller.signal.aborted) {
+    release?.()
+    return false
+  }
   useImageGenerationStore.getState().setFailure(null)
 
   const clientId = crypto.randomUUID()
-  store.addNode({
+  const addPlaceholder = () => useMessageGraphStore.getState().addNode({
     id: clientId,
     chatId,
     content: '',
@@ -1462,8 +1540,9 @@ async function _runImageGeneration(run: ImageGenerationRun): Promise<boolean> {
     timestamp: new Date().toISOString(),
     model: run.model,
     parent_message_id: run.parentId,
-    tools: [{ type: 'generate_image', status: 'running' }],
+    tools: [{ type: isVideo ? 'generate_video' : 'generate_image', status: 'running' }],
   }, run.parentId, 'streaming')
+  addPlaceholder()
   const live = useMessageGraphStore.getState()
   live.setStreaming({ ...live.streaming, active: true, nodeIds: new Set([clientId]), abortController: controller })
   live.setActiveLeaf(clientId)
@@ -1473,67 +1552,178 @@ async function _runImageGeneration(run: ImageGenerationRun): Promise<boolean> {
     if (s.chatId === chatId && s.nodes.has(clientId)) s.removeNode(clientId, false)
     if (s.chatId === chatId && s.nodes.has(run.parentId)) s.setActiveLeaf(findLeaf(s.nodes, run.parentId))
   }
+  const runId = crypto.randomUUID()
+  const keptEntry = () => (isVideo ? pendingVideoJobs(userId, chatId).find((kept) => kept.requestId === requestId) : undefined)
+  const before = keptEntry()
+  const startedAt = before?.startedAt ?? Date.now()
+  if (run.video) {
+    useMediaJobStore.getState().start({
+      runId, requestId, chatId, model: run.model, phase: 'starting', startedAt, controller,
+      ...(run.resumeJobId ? { jobId: run.resumeJobId } : {}),
+    })
+    // Kept before the request goes out: from here on a reload finds the job again.
+    const kept = keepVideoJob(userId, {
+      requestId, chatId, parentId: run.parentId, model: run.model, video: run.video, startedAt,
+      ...(run.isReroll ? { isReroll: true } : {}),
+      ...(run.resumeJobId ? { jobId: run.resumeJobId } : {}),
+      ...(before?.file ? { file: before.file } : {}),
+      ...(before?.expiresAt ? { expiresAt: before.expiresAt } : {}),
+    })
+    if (!kept && !isIncognitoChatId(chatId)) useMediaJobStore.getState().update(runId, { unkept: true })
+  }
 
   let uploadedId: string | undefined
+  let jobId: string | undefined = run.resumeJobId
+  // The video job finished (and is charged): from here on a failure offers its file as a download.
+  let finished: { index: number; expiresAt: string | null } | undefined
   try {
-    const inputImages = (await Promise.all(run.inputs.map((a) => resolveImageDataUrl(a.file_id, a.mime, run.creds))))
-      .filter((url): url is string => Boolean(url))
-    if (run.inputs.length > 0 && inputImages.length === 0) throw new Error('The attached image could not be read anymore.')
-    const result = await api.generateImage({
-      model: run.model,
-      prompt: run.prompt,
-      ...(inputImages.length > 0 ? { input_images: inputImages } : {}),
-      ...(run.size ? { size: run.size } : {}),
-      signal: controller.signal,
-    })
-    if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError')
-    const mime = result.mime || 'image/png'
-    const bytes = base64ToBytes(result.b64)
-    const info = await inspectImage(new Blob([bytes as BlobPart], { type: mime }))
-    const width = result.width ?? info?.width
-    const height = result.height ?? info?.height
-    const model = result.model || run.model
-    const uploaded = await uploadEncryptedFile({
-      bytes,
-      metadata: {
-        name: `image.${mime.split('/')[1] === 'jpeg' ? 'jpg' : (mime.split('/')[1] ?? 'png')}`,
-        mime, kind: 'image', ...(width ? { width } : {}), ...(height ? { height } : {}), prompt: run.prompt, model,
-      },
-      purpose: 'generated',
-      thumbnail: info?.thumbnail ?? null,
-      creds: run.creds,
-      signal: controller.signal,
-      incognito: isIncognitoChatId(chatId),
-    })
-    uploadedId = uploaded.file_id
-    const image: MessageImage = {
-      file_id: uploaded.file_id,
-      prompt: run.prompt,
-      model,
-      mime,
-      ...(width ? { width } : {}),
-      ...(height ? { height } : {}),
-      ...(run.inputs[0] ? { edit_of: run.inputs[0].file_id } : {}),
-      ...(uploaded.thumbnail_id ? { thumbnail_id: uploaded.thumbnail_id } : {}),
+    const choices = run.video ? {
+      ...(run.video.duration ? { duration: run.video.duration } : {}),
+      ...(run.video.resolution ? { resolution: run.video.resolution } : {}),
+      ...(run.video.aspect_ratio ? { aspect_ratio: run.video.aspect_ratio } : {}),
+      ...(run.video.sound !== undefined ? { sound: run.video.sound } : {}),
+    } : {}
+    let image: MessageImage
+    let bytes: Uint8Array
+    let mime: string
+    let model = run.model
+    let width: number | undefined
+    let height: number | undefined
+    let thumbnail: NonNullable<Awaited<ReturnType<typeof inspectImage>>>['thumbnail'] | null = null
+    let e2e: E2ERecord | undefined
+    let charge: number | null = null
+    if (before?.file) {
+      // Made and uploaded before: only its message is missing.
+      image = { ...before.file, prompt: run.prompt, model, ...(run.inputs[0] ? { edit_of: run.inputs[0].file_id } : {}), ...choices }
+    } else {
+      if (run.video) {
+        const picture = run.inputs[0] && !run.resumeJobId ? await resolveImageDataUrl(run.inputs[0].file_id, run.inputs[0].mime, run.creds) : null
+        if (run.inputs[0] && !run.resumeJobId && !picture) throw new MediaJobError('The attached picture could not be read anymore.')
+        const result = await runVideoJob({
+          model: run.model,
+          prompt: run.prompt,
+          ...run.video,
+          ...(picture ? { first_frame: picture } : {}),
+          resumeJobId: run.resumeJobId,
+          // A larger one is not loaded at all: its download goes straight to the disk.
+          maxBytes: isPhone() && !run.saveLarge ? PHONE_VIDEO_BYTES : MAX_VIDEO_BYTES,
+          requestId,
+          repeated: Boolean(run.requestId),
+          signal: controller.signal,
+          onUpdate: (update) => {
+            if (jobId !== update.jobId) updateVideoJob(userId, requestId, { jobId: update.jobId })
+            jobId = update.jobId
+            useMediaJobStore.getState().update(runId, { jobId: update.jobId, phase: update.phase })
+          },
+          onFinished: (file) => {
+            finished = file
+            updateVideoJob(userId, requestId, { saving: true, ...(file.expiresAt ? { expiresAt: file.expiresAt } : {}) })
+          },
+        })
+        bytes = result.bytes
+        mime = result.mime
+        jobId = result.jobId
+        charge = result.charge
+        useMediaJobStore.getState().update(runId, { phase: 'saving' })
+      } else {
+        const inputImages = (await Promise.all(run.inputs.map((a) => resolveImageDataUrl(a.file_id, a.mime, run.creds))))
+          .filter((url): url is string => Boolean(url))
+        if (run.inputs.length > 0 && inputImages.length === 0) throw new Error('The attached image could not be read anymore.')
+        const result = await api.generateImage({
+          model: run.model,
+          prompt: run.prompt,
+          ...(inputImages.length > 0 ? { input_images: inputImages } : {}),
+          ...(run.size ? { size: run.size } : {}),
+          signal: controller.signal,
+        })
+        mime = result.mime || 'image/png'
+        bytes = base64ToBytes(result.b64)
+        const info = await inspectImage(new Blob([bytes as BlobPart], { type: mime }))
+        width = result.width ?? info?.width
+        height = result.height ?? info?.height
+        thumbnail = info?.thumbnail ?? null
+        model = result.model || run.model
+        e2e = result.e2e
+      }
+      if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError')
+      const extension = mime.split('/')[1] === 'jpeg' ? 'jpg' : (mime.split('/')[1] ?? (isVideo ? 'mp4' : 'png'))
+      const name = `${isVideo ? 'video' : 'image'}.${extension}`
+      const uploaded = await uploadEncryptedFile({
+        bytes,
+        metadata: {
+          name, mime, kind: isVideo ? 'video' : 'image', ...(width ? { width } : {}), ...(height ? { height } : {}), prompt: run.prompt, model,
+        },
+        purpose: 'generated',
+        thumbnail,
+        creds: run.creds,
+        signal: controller.signal,
+        incognito: isIncognitoChatId(chatId),
+      })
+      uploadedId = uploaded.file_id
+      if (isVideo) updateVideoJob(userId, requestId, { file: { file_id: uploaded.file_id, mime, size: bytes.length, ...(charge !== null ? { charge } : {}) } })
+      image = {
+        file_id: uploaded.file_id,
+        prompt: run.prompt,
+        model,
+        mime,
+        ...(width ? { width } : {}),
+        ...(height ? { height } : {}),
+        ...(run.inputs[0] ? { edit_of: run.inputs[0].file_id } : {}),
+        ...(uploaded.thumbnail_id ? { thumbnail_id: uploaded.thumbnail_id } : {}),
+        ...choices,
+        ...(charge !== null ? { charge } : {}),
+        ...(isVideo ? { size: bytes.length } : {}),
+      }
+    }
+    if (isVideo && useMessageGraphStore.getState().chatId === chatId && !useMessageGraphStore.getState().nodes.has(clientId)) {
+      // The chat was left and opened again meanwhile, which loads it without this reply's placeholder.
+      const entry = keptEntry()
+      if (!useMessageGraphStore.getState().nodes.has(run.parentId)) {
+        // Its message was deleted: the file belongs to no message, and the server removes it after a day.
+        forgetVideoJob(userId, requestId)
+        return false
+      }
+      if (entry && _wentOn(entry)) {
+        _offerVideo(entry, run.finishedAnyway ? FINISHED_ANYWAY : VIDEO_READY, { action: 'Show video', info: true })
+        return false
+      }
+      addPlaceholder()
     }
     const s = useMessageGraphStore.getState()
-    if (s.chatId === chatId && s.nodes.has(clientId)) s.updateNodeMessage(clientId, { images: [image], tools: undefined, ...(result.e2e ? { e2e: result.e2e } : {}) })
+    if (s.chatId === chatId && s.nodes.has(clientId)) s.updateNodeMessage(clientId, { images: [image], tools: undefined, ...(e2e ? { e2e } : {}) })
     const stored = await finalizeStreamedNode({
       chatId,
       clientId,
       content: '',
-      extras: { images: [image], ...(result.e2e ? { e2e: result.e2e } : {}) },
+      extras: { images: [image], ...(e2e ? { e2e } : {}) },
       parentId: run.parentId,
       model,
-      isReroll: run.isReroll,
-      activateReroll: run.isReroll,
+      // With its chat closed nobody can say whether the conversation went on there: the video becomes a version beside it,
+      // and what the chat shows stays.
+      ...(isVideo && useMessageGraphStore.getState().chatId !== chatId
+        ? { isReroll: true, activateReroll: false }
+        : { isReroll: run.isReroll, activateReroll: run.isReroll }),
       creds: run.creds,
       clearStreaming: true,
       abortController: controller,
     })
     if (!stored) {
-      void api.deleteFile(uploaded.file_id).catch(() => {})
+      // An image goes with its reply. A video was paid for, so its job is kept while its message is there.
+      if (!isVideo) {
+        void api.deleteFile(image.file_id).catch(() => {})
+      } else if (useMessageGraphStore.getState().nodes.has(run.parentId)) {
+        // The file may have gone with the reply that was taken back: the next attempt gets it from the job.
+        updateVideoJob(userId, requestId, { file: undefined })
+        const entry = keptEntry()
+        if (entry) _offerVideo(entry, VIDEO_READY, { action: 'Show video', info: true })
+      } else {
+        forgetVideoJob(userId, requestId)
+      }
       return false
+    }
+    if (isVideo) forgetVideoJob(userId, requestId)
+    if (run.finishedAnyway && useMessageGraphStore.getState().chatId === chatId) {
+      useImageGenerationStore.getState().setFailure({ chatId, parentId: run.parentId, model: run.model, prompt: run.prompt, inputs: run.inputs, message: FINISHED_ANYWAY, info: true })
     }
     const after = useMessageGraphStore.getState()
     if (after.chatId === chatId && after.nodes.has(stored.storedId)) {
@@ -1544,11 +1734,34 @@ async function _runImageGeneration(run: ImageGenerationRun): Promise<boolean> {
     return true
   } catch (err) {
     removePlaceholder()
-    if (uploadedId) void api.deleteFile(uploadedId).catch(() => {})
-    const aborted = controller.signal.aborted || (err as { name?: string })?.name === 'AbortError'
-    if (aborted) return false
-    console.error('Image generation failed:', err)
-    if ((err as { status?: number })?.status === 402) d.onBillingError?.('chutes_billing_required')
+    if (uploadedId && !isVideo) void api.deleteFile(uploadedId).catch(() => {})
+    // Stopped waiting, or left the chat: a video's job stays kept and is picked up where it was.
+    if (controller.signal.aborted || (err as { name?: string })?.name === 'AbortError') {
+      if (isVideo) updateVideoJob(userId, requestId, { saving: undefined })
+      return false
+    }
+    if (err instanceof EarlierJobEnded) {
+      forgetVideoJob(userId, requestId)
+      return 'ended before'
+    }
+    if (isVideo && jobId && err instanceof api.ArtifactTooLargeError && err.size > MAX_VIDEO_BYTES) {
+      // Nothing failed: a chat has no room for it. It is offered until it expires, here and when the chat is opened again.
+      updateVideoJob(userId, requestId, { saving: undefined, tooLarge: err.size })
+      const entry = keptEntry()
+      if (entry) _offerVideo(entry, _tooLargeMessage(err.size, entry.expiresAt), _asDownload(jobId, finished?.index))
+      return false
+    }
+    const status = (err as { status?: number })?.status ?? 0
+    // Its uploaded file was refused (deleted in the library, say): the next attempt gets it from the job again.
+    if (before?.file && status >= 400 && status < 500) updateVideoJob(userId, requestId, { file: undefined })
+    // Finished but not stored: the job is kept, and its file is offered until it expires.
+    const unsaved = Boolean(isVideo && jobId && (finished || before?.file) && !(err instanceof MediaJobError && !err.jobId))
+    // No answer to the request, or a job of its id for another text (an edited message): there may be one already.
+    const unconfirmed = isVideo && !jobId && !(err instanceof MediaJobError) && (status === 409 || !(status >= 400 && status < 500))
+    const resumable = unsaved ? jobId : err instanceof MediaJobError && !_gone(err, startedAt) ? err.jobId : undefined
+    if (isVideo && !resumable && !unconfirmed) forgetVideoJob(userId, requestId)
+    console.error(isVideo ? 'Video generation failed:' : 'Image generation failed:', err)
+    if (_refusedBilling(err)) d.onBillingError?.('chutes_billing_required')
     if (useMessageGraphStore.getState().chatId === chatId) {
       useImageGenerationStore.getState().setFailure({
         chatId,
@@ -1556,10 +1769,17 @@ async function _runImageGeneration(run: ImageGenerationRun): Promise<boolean> {
         model: run.model,
         prompt: run.prompt,
         inputs: run.inputs,
-        message: _describeImageError(err),
+        message: unsaved ? _unsavedMessage(err, finished?.expiresAt ?? before?.expiresAt ?? null) : unconfirmed && !status ? 'The answer to this request was lost. Try again: if the video was started, that one is picked up.' : _describeImageError(err),
+        ...(run.video ? { video: run.video } : {}),
+        ...(resumable ? { jobId: resumable } : {}),
+        ...(unsaved ? { download: { url: api.mediaArtifactUrl(jobId!, finished?.index ?? 0), name: 'video.mp4' }, action: err instanceof api.ArtifactTooLargeError ? 'Save here' : 'Try again' } : {}),
+        ...(resumable || unconfirmed ? { requestId } : {}),
       })
     }
     return false
+  } finally {
+    if (isVideo) useMediaJobStore.getState().finish(runId)
+    release?.()
   }
 }
 
@@ -1572,6 +1792,8 @@ export async function generateImageMessage(params: {
   model: string
   attachments?: MessageAttachment[]
   size?: string
+  /** Video mode: make a video with these choices (an attached picture is its first frame). */
+  video?: VideoChoice
   onUserMessageCreated?: () => void
 }): Promise<{ sent: boolean }> {
   const d = deps()
@@ -1603,6 +1825,7 @@ export async function generateImageMessage(params: {
       controller,
       creds,
       size: params.size,
+      ...(params.video ? { video: params.video } : {}),
     })
     return { sent: true }
   } finally {
@@ -1636,11 +1859,179 @@ export async function retryImageGeneration(): Promise<boolean> {
       isReroll: hasReply,
       controller,
       creds,
+      ...(failure.video ? { video: failure.video } : {}),
+      ...(failure.jobId ? { resumeJobId: failure.jobId } : {}),
+      ...(failure.requestId ? { requestId: failure.requestId } : {}),
+      // Its download was offered: this click is about saving it here.
+      ...(failure.download ? { saveLarge: true } : {}),
     })
   } finally {
     const gs = useMessageGraphStore.getState()
     if (gs.chatId === chatId && gs.streaming.active) {
       gs.setStreaming({ active: false, nodeIds: new Set(), abortController: null, expectedAbortController: controller })
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Video jobs that outlive their run
+// ---------------------------------------------------------------------------
+
+const VIDEO_READY = 'The video you asked for here is ready.'
+
+/** Whether a job is given up: the API doesn't know it any more, once its file would have expired. */
+function _gone(err: MediaJobError, startedAt: number): boolean {
+  return err.status === 404 && Date.now() - startedAt > (RESULT_HOURS + 1) * 60 * 60_000
+}
+
+/** The banner's only offer: the file itself, straight from the job. */
+const _asDownload = (jobId: string, index = 0) => ({ info: true, download: { url: api.mediaArtifactUrl(jobId, index), name: 'video.mp4' } })
+
+/** What a kept job's entry says in the banner, with a button that gets its video. */
+function _offerVideo(entry: PendingVideoJob, message: string, extra: { action?: string; download?: { url: string; name: string }; info?: boolean }): void {
+  const parent = useMessageGraphStore.getState().nodes.get(entry.parentId)?.message
+  if (!parent || useMessageGraphStore.getState().chatId !== entry.chatId) return
+  useImageGenerationStore.getState().setFailure({
+    chatId: entry.chatId,
+    parentId: entry.parentId,
+    model: entry.model,
+    prompt: parent.content,
+    inputs: (parent.attachments ?? []).filter((a) => a.kind === 'image'),
+    message,
+    video: entry.video,
+    requestId: entry.requestId,
+    ...(entry.jobId ? { jobId: entry.jobId } : {}),
+    ...extra,
+  })
+}
+
+/** Get a kept job's video into its chat, as the reply to its message. */
+async function _resumeVideo(entry: PendingVideoJob, finishedAnyway: boolean): Promise<void> {
+  const creds = deps().getCredentials()
+  const store = useMessageGraphStore.getState()
+  const parent = store.nodes.get(entry.parentId)?.message
+  if (!creds || !parent || !entry.jobId || store.chatId !== entry.chatId || store.streaming.active || store.multiModel.active) return
+  const controller = new AbortController()
+  store.setStreaming({ active: true, nodeIds: new Set(), abortController: controller })
+  try {
+    await _runImageGeneration({
+      chatId: entry.chatId,
+      parentId: entry.parentId,
+      prompt: parent.content,
+      model: entry.model,
+      inputs: (parent.attachments ?? []).filter((a) => a.kind === 'image'),
+      isReroll: Boolean(entry.isReroll),
+      controller,
+      creds,
+      video: entry.video,
+      requestId: entry.requestId,
+      resumeJobId: entry.jobId,
+      finishedAnyway,
+    })
+  } finally {
+    const gs = useMessageGraphStore.getState()
+    if (gs.chatId === entry.chatId && gs.streaming.active) {
+      gs.setStreaming({ active: false, nodeIds: new Set(), abortController: null, expectedAbortController: controller })
+    }
+  }
+}
+
+/** Whether the conversation went on after the job's message: its video then waits for a click instead of moving the chat. */
+function _wentOn(entry: PendingVideoJob): boolean {
+  const { nodes, streaming, activeLeafId } = useMessageGraphStore.getState()
+  if (streaming.active) return true
+  const node = nodes.get(entry.parentId)
+  const replies = node?.childIds.filter((id) => nodes.has(id)) ?? []
+  // Another version of a reply: the conversation went on when it goes further than the replies there are.
+  if (entry.isReroll) return Boolean(activeLeafId) && activeLeafId !== entry.parentId && !replies.includes(activeLeafId!)
+  return replies.length > 0 || Boolean(node?.message.has_children)
+}
+
+/** Follow a job the user stopped waiting for, without holding the composer, until it has ended. */
+async function _followStopped(entry: PendingVideoJob, userId: string): Promise<void> {
+  if (!entry.jobId) return
+  const release = await holdVideoJob(entry.requestId)
+  if (!release) return
+  const runId = crypto.randomUUID()
+  const controller = new AbortController()
+  useMediaJobStore.getState().start({
+    runId, requestId: entry.requestId, chatId: entry.chatId, model: entry.model, jobId: entry.jobId, phase: 'queued', startedAt: entry.startedAt, controller, stopping: true,
+  })
+  const open = () => useMessageGraphStore.getState().chatId === entry.chatId
+  let ready = false
+  try {
+    videoArtifact(await followVideoJob(entry.jobId, {
+      signal: controller.signal,
+      onUpdate: ({ phase }) => useMediaJobStore.getState().update(runId, { phase }),
+    }))
+    ready = true
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'AbortError') return
+    const over = err instanceof MediaJobError && (!err.jobId || _gone(err, entry.startedAt))
+    if (over) forgetVideoJob(userId, entry.requestId)
+    _offerVideo(entry, _describeImageError(err), over ? { info: true } : { action: 'Try again' })
+  } finally {
+    useMediaJobStore.getState().finish(runId)
+    release()
+  }
+  if (!ready || !open()) return
+  if (_wentOn(entry)) _offerVideo(entry, FINISHED_ANYWAY, { action: 'Show video', info: true })
+  else await _resumeVideo(entry, true)
+}
+
+/** "Yes, stop": ask for the job to be stopped, free the composer, and keep following the job to its end. */
+export async function stopVideoJob(runId: string): Promise<void> {
+  const userId = deps().getCredentials()?.userId
+  const live = useMediaJobStore.getState().jobs[runId]
+  if (!userId || !live?.jobId || live.stopping) return
+  updateVideoJob(userId, live.requestId, { stopping: true })
+  const entry = pendingVideoJobs(userId, live.chatId).find((kept) => kept.requestId === live.requestId)
+  // A refused or lost request changes nothing: only the job's own status says how it ended.
+  void api.cancelMediaJob(live.jobId).catch(() => {})
+  live.controller.abort()
+  // The run lets go of the job once it has cleaned up.
+  await _until(() => !useMediaJobStore.getState().jobs[runId])
+  if (entry) await _followStopped(entry, userId)
+}
+
+/** Resolves when `done` holds (looked at every few milliseconds, for a moment at most). */
+async function _until(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 100 && !done(); i += 1) await new Promise((resolve) => setTimeout(resolve, 20))
+}
+
+/** A chat was opened: pick up its video jobs that have no video in it yet. */
+export async function resumeVideoJobs(chatId: string): Promise<void> {
+  const userId = deps().getCredentials()?.userId
+  if (!userId) return
+  for (const entry of pendingVideoJobs(userId, chatId)) {
+    const store = useMessageGraphStore.getState()
+    if (store.chatId !== chatId) return
+    if (Object.values(useMediaJobStore.getState().jobs).some((live) => live.requestId === entry.requestId)) continue
+    // Its message was deleted: there is no place for the video.
+    if (!store.nodes.has(entry.parentId)) {
+      forgetVideoJob(userId, entry.requestId)
+      continue
+    }
+    if (!entry.jobId) {
+      _offerVideo(entry, 'The page was closed before this video was confirmed. Try again: if it was started, that one is picked up.', { action: 'Try again' })
+    } else if (entry.tooLarge) {
+      if (entry.expiresAt && Date.parse(entry.expiresAt) < Date.now()) forgetVideoJob(userId, entry.requestId)
+      else _offerVideo(entry, _tooLargeMessage(entry.tooLarge, entry.expiresAt), _asDownload(entry.jobId))
+    } else if (entry.saving && !entry.file) {
+      // Another tab may be saving it right now.
+      const release = await holdVideoJob(entry.requestId)
+      if (!release) continue
+      release()
+      // The last attempt to save it never finished (too little memory, say): don't repeat that by itself.
+      _offerVideo(entry, `The video couldn’t be saved here. Download it ${downloadUntil(entry.expiresAt) || `within ${RESULT_HOURS} hours of its making`}, or try again.`, {
+        action: 'Try again', download: { url: api.mediaArtifactUrl(entry.jobId, 0), name: 'video.mp4' },
+      })
+    } else if (entry.stopping) {
+      void _followStopped(entry, userId)
+    } else if (_wentOn(entry)) {
+      _offerVideo(entry, entry.file ? VIDEO_READY : 'A video you asked for here may be ready.', { action: 'Show video', info: true })
+    } else {
+      await _resumeVideo(entry, false)
     }
   }
 }

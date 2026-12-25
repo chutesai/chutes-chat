@@ -149,7 +149,7 @@ describe('ChatApp', () => {
     expect(within(reply).getByText('GLM-5.3')).toBeTruthy()
     expect(window.location.search).toBe('?c=chat-1')
     // The chat's model is selected in the picker.
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toContain('zai-org/GLM-5.3'))
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Model(:|$)/ }).textContent).toContain('zai-org/GLM-5.3'))
   })
 
   it('stores the encrypted user message before /send, then streams and stores the reply', async () => {
@@ -411,7 +411,7 @@ describe('ChatApp', () => {
     expect(window.location.search).toBe('?utm_source=chutes.ai')
     vi.mocked(api.createChat).mockResolvedValue({ id: 'chat-new', model_settings: { model: 'zai-org/GLM-5.3' } })
     renderApp()
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toContain('zai-org/GLM-5.3'))
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Model(:|$)/ }).textContent).toContain('zai-org/GLM-5.3'))
     expect(screen.getByRole('group', { name: 'Composer mode' }).querySelector('[aria-pressed="true"]')?.textContent).toBe('Chat')
     await waitFor(() => expect((screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).disabled).toBe(false))
 
@@ -454,7 +454,7 @@ describe('ChatApp', () => {
     fireEvent.click(await screen.findByText('Rust lifetimes', { selector: 'span' }))
     expect(await screen.findByText('How do lifetimes work?')).toBeTruthy()
     await act(async () => listModels(MODELS))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toContain('zai-org/GLM-5.3'))
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Model(:|$)/ }).textContent).toContain('zai-org/GLM-5.3'))
     expect(usePreferencesStore.getState().selectedModel).toBe('zai-org/GLM-5.3')
     expect(window.location.search).toBe('?c=chat-1')
   })
@@ -466,7 +466,7 @@ describe('ChatApp', () => {
     renderApp()
     await waitFor(() => expect(api.getImageModels).toHaveBeenCalled())
     await waitFor(() => expect((screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).disabled).toBe(false))
-    expect(screen.getByRole('button', { name: 'Model' }).textContent).toContain('Qwen/Qwen3.6-27B-TEE')
+    expect(screen.getByRole('button', { name: /^Model(:|$)/ }).textContent).toContain('Qwen/Qwen3.6-27B-TEE')
     expect(usePreferencesStore.getState().composerMode).toBe('chat')
     expect(screen.queryByRole('alert')).toBeNull()
     expect(document.body.textContent).not.toContain('retired/Model')

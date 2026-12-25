@@ -9,10 +9,11 @@
  *   replaced; leading/trailing dots and spaces are trimmed; Windows device
  *   names (CON, NUL, COM1…) are defused; the length is capped;
  * - the extension is forced from the file's kind and MIME type: an image
- *   ends in an image extension, a PDF in .pdf, text in a plain-text
- *   extension. A name whose extension doesn't fit gets the right one
- *   appended (`photo.exe` → `photo.exe.png`), so nothing executable or
- *   renderable-as-a-page (.exe, .html, .svg, .js…) is ever saved.
+ *   ends in an image extension, a generated video in .mp4 or .webm, a PDF
+ *   in .pdf, text in a plain-text extension. A name whose extension doesn't
+ *   fit gets the right one appended (`photo.exe` → `photo.exe.png`), so
+ *   nothing executable or renderable-as-a-page (.exe, .html, .svg, .js…) is
+ *   ever saved.
  */
 
 import type { AttachmentKind } from './message-payload'
@@ -37,6 +38,12 @@ const IMAGE_EXTENSIONS: Record<string, string> = {
 }
 const IMAGE_EXTENSION_SET = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif'])
 
+const VIDEO_EXTENSIONS: Record<string, string> = {
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+}
+const VIDEO_EXTENSION_SET = new Set(['mp4', 'webm'])
+
 const TEXT_EXTENSIONS: Record<string, string> = {
   'text/plain': 'txt',
   'text/markdown': 'md',
@@ -56,6 +63,7 @@ function extensionOf(name: string): string {
 function effectiveKind(kind: AttachmentKind | undefined, mime: string): AttachmentKind | 'binary' {
   if (kind) return kind
   if (mime.startsWith('image/')) return 'image'
+  if (mime in VIDEO_EXTENSIONS) return 'video'
   if (mime === 'application/pdf') return 'pdf'
   if (mime.startsWith('text/') || mime === 'application/json') return 'text'
   return 'binary'
@@ -104,6 +112,10 @@ export function safeDownloadName(
     case 'image':
       required = IMAGE_EXTENSIONS[mime] ?? 'png'
       keep = IMAGE_EXTENSION_SET.has(current)
+      break
+    case 'video':
+      required = VIDEO_EXTENSIONS[mime] ?? 'mp4'
+      keep = VIDEO_EXTENSION_SET.has(current) && required === current
       break
     case 'pdf':
       required = 'pdf'

@@ -1,8 +1,10 @@
 import React from 'react'
-import { AlertTriangle, Check, FileText, Globe, Paperclip } from 'lucide-react'
+import { AlertTriangle, Check, Download, FileText, Globe, Paperclip, Play } from 'lucide-react'
 import { formatBytes } from '@/lib/attachments'
-import { useFileDownloader } from '@/lib/hooks/useDecryptedFile'
-import type { Citation, MessageAttachment, MessageExtras, MessageImage, ToolRecord } from '@/lib/message-payload'
+import { useDecryptedFileUrl, useFileDownloader } from '@/lib/hooks/useDecryptedFile'
+import { peekDecryptedFileUrl } from '@/lib/file-decryption'
+import { formatUsd } from '@/lib/media-pricing'
+import { isGeneratedVideo, type Citation, type MessageAttachment, type MessageExtras, type MessageImage, type ToolRecord } from '@/lib/message-payload'
 import { EncryptedImage } from '../files/encrypted-image'
 import { Lightbox, type LightboxItem } from '../files/lightbox'
 import { Spinner, cn } from '../ui'
@@ -53,6 +55,11 @@ function toolLabel(tool: ToolRecord): string {
     return tool.status === 'running' ? `Searching the web for${query}…`
       : tool.status === 'done' ? `Searched the web for${query}`
         : `Web search failed${query ? ` for${query}` : ''}`
+  }
+  if (tool.type === 'generate_video') {
+    return tool.status === 'running' ? 'Generating a video…'
+      : tool.status === 'done' ? 'Generated a video'
+        : 'Video generation failed'
   }
   return tool.status === 'running' ? 'Generating an image…'
     : tool.status === 'done' ? 'Generated an image'
@@ -154,6 +161,63 @@ export function GeneratedImages({ images, onOpen }: { images: MessageImage[]; on
   )
 }
 
+/** Above this a video is fetched and decrypted only on a click: opening its chat must not cost a phone hundreds of megabytes. */
+const LARGE_VIDEO_BYTES = 40 * 1024 * 1024
+
+/** A generated video: decrypted into a blob URL for the player, with a download of the decrypted file. */
+export function GeneratedVideo({ video, index }: { video: MessageImage; index: number }) {
+  // One that was just made is still at hand and plays right away.
+  const [wanted, setWanted] = React.useState(() => (video.size ?? 0) <= LARGE_VIDEO_BYTES || Boolean(peekDecryptedFileUrl(video.file_id)))
+  const { url, status, retry } = useDecryptedFileUrl(video.file_id, wanted)
+  const downloadFile = useFileDownloader()
+  const [downloading, setDownloading] = React.useState(false)
+  const name = `video-${index + 1}.${(video.mime ?? 'video/mp4').split('/')[1] ?? 'mp4'}`
+  const download = async () => {
+    setDownloading(true)
+    try {
+      await downloadFile(video.file_id, name)
+    } finally {
+      setDownloading(false)
+    }
+  }
+  return (
+    <figure className="max-w-md" data-testid="generated-video-item">
+      <div className="flex aspect-video w-full items-center justify-center border border-border bg-surface">
+        {status === 'ready' && url ? (
+          <video src={url} controls playsInline preload="metadata" className="h-full w-full" aria-label={video.prompt || 'Generated video'} data-testid="generated-video" />
+        ) : !wanted ? (
+          <button
+            type="button"
+            onClick={() => setWanted(true)}
+            className="inline-flex items-center gap-2 border border-border bg-bg px-3 py-2 text-sm text-fg hover:border-boundary"
+            data-testid="generated-video-load"
+          >
+            <Play className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" /> Load video ({Math.round((video.size ?? 0) / (1024 * 1024))} MB)
+          </button>
+        ) : status === 'deleted' ? (
+          <span className="font-mono text-[11px] text-muted">Video deleted</span>
+        ) : status === 'error' ? (
+          <button type="button" onClick={retry} className="font-mono text-[11px] text-warning hover:text-fg">Couldn’t decrypt; click to retry</button>
+        ) : <Spinner className="h-4 w-4" />}
+      </div>
+      <figcaption className="mt-1 flex items-center gap-2 font-mono text-[10.5px] text-muted">
+        <span className="min-w-0 flex-1 truncate">
+          {[video.duration ? `${video.duration} s` : null, video.resolution, video.aspect_ratio, video.charge !== undefined ? `cost ${formatUsd(video.charge)}` : null].filter(Boolean).join(' · ')}
+        </span>
+        <button
+          type="button"
+          onClick={() => void download()}
+          disabled={downloading || status === 'deleted'}
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 text-reading hover:bg-surface hover:text-fg disabled:opacity-50"
+          aria-label={`Download ${name}`}
+        >
+          {downloading ? <Spinner className="h-3 w-3" /> : <Download className="h-3.5 w-3.5" strokeWidth={1.75} />} Download
+        </button>
+      </figcaption>
+    </figure>
+  )
+}
+
 /**
  * Everything a message carries besides its text: attachments (user),
  * tool status, generated images and sources (replies). `position`
@@ -164,7 +228,9 @@ export function MessageExtrasView({ extras, position }: { extras: MessageExtras;
   const attachments = extras.attachments ?? []
   const imageAttachments = attachments.filter((a) => a.kind === 'image')
   const fileAttachments = attachments.filter((a) => a.kind !== 'image')
-  const images = extras.images ?? []
+  const generated = extras.images ?? []
+  const images = generated.filter((item) => !isGeneratedVideo(item))
+  const videos = generated.filter(isGeneratedVideo)
 
   const openAttachments = (index: number) => setLightbox({
     index,
@@ -197,6 +263,11 @@ export function MessageExtrasView({ extras, position }: { extras: MessageExtras;
           </div>
         ) : null}
         {images.length > 0 ? <GeneratedImages images={images} onOpen={openGenerated} /> : null}
+        {videos.length > 0 ? (
+          <div className="mb-2 space-y-2" data-testid="generated-videos">
+            {videos.map((video, index) => <GeneratedVideo key={`${video.file_id}-${index}`} video={video} index={index} />)}
+          </div>
+        ) : null}
       </>
     )
   } else if (extras.citations?.length) {

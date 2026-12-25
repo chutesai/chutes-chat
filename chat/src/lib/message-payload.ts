@@ -17,7 +17,8 @@
 
 export const PAYLOAD_VERSION = 1
 
-export type AttachmentKind = 'image' | 'text' | 'pdf'
+/** `video`: generated videos only (files, never attachments). */
+export type AttachmentKind = 'image' | 'text' | 'pdf' | 'video'
 
 /** A file the user attached to a message. */
 export interface MessageAttachment {
@@ -35,7 +36,11 @@ export interface MessageAttachment {
   thumbnail_id?: string
 }
 
-/** An image the model generated (image mode or the generate_image tool). */
+/**
+ * An image the model generated (image mode or the generate_image tool), or
+ * a generated video (video mode): a video has a `video/*` `mime` and the
+ * choices it was made with, so Regenerate can repeat them.
+ */
 export interface MessageImage {
   file_id: string
   prompt: string
@@ -48,6 +53,20 @@ export interface MessageImage {
   thumbnail_id?: string
   /** Extra: the image's MIME type, for downloads. */
   mime?: string
+  /** Videos: the length in seconds, the resolution and the aspect ratio asked for. */
+  duration?: number
+  resolution?: string
+  aspect_ratio?: string
+  sound?: boolean
+  /** What the video cost, in USD. */
+  charge?: number
+  /** Its size in bytes: a large one is loaded only when it is asked for. */
+  size?: number
+}
+
+/** Whether a generated item is a video. */
+export function isGeneratedVideo(item: Pick<MessageImage, 'mime'>): boolean {
+  return Boolean(item.mime?.startsWith('video/'))
 }
 
 export interface Citation {
@@ -56,7 +75,7 @@ export interface Citation {
   snippet?: string
 }
 
-export type ToolType = 'web_search' | 'generate_image'
+export type ToolType = 'web_search' | 'generate_image' | 'generate_video'
 /** `running` exists only in memory while a reply streams; stored as done/error. */
 export type ToolStatus = 'running' | 'done' | 'error'
 
@@ -196,6 +215,12 @@ function sanitizeImages(value: unknown): MessageImage[] | undefined {
       edit_of: str(item.edit_of),
       thumbnail_id: str(item.thumbnail_id),
       mime: str(item.mime),
+      duration: num(item.duration),
+      resolution: str(item.resolution),
+      aspect_ratio: str(item.aspect_ratio),
+      sound: typeof item.sound === 'boolean' ? item.sound : undefined,
+      charge: num(item.charge),
+      size: num(item.size),
     }))
   }
   return out.length > 0 ? out : undefined
@@ -223,7 +248,7 @@ function sanitizeTools(value: unknown): ToolRecord[] | undefined {
   const out: ToolRecord[] = []
   for (const item of value) {
     if (!isObject(item)) continue
-    if (item.type !== 'web_search' && item.type !== 'generate_image') continue
+    if (item.type !== 'web_search' && item.type !== 'generate_image' && item.type !== 'generate_video') continue
     const status: ToolStatus = item.status === 'done' || item.status === 'running' ? item.status : 'error'
     out.push(withOptional<ToolRecord>({ type: item.type, status }, { query: str(item.query), error: str(item.error) }))
   }
@@ -400,7 +425,11 @@ export function isImageReply(message: MessageExtras & { sender: string; content:
 
 /** A one-line description for previews when a message has no text (attachments / images only). */
 export function describeExtras(extras: MessageExtras): string | undefined {
-  if (extras.images?.length) return extras.images.length === 1 ? 'Image' : `${extras.images.length} images`
+  if (extras.images?.length) {
+    const videos = extras.images.filter(isGeneratedVideo).length
+    if (videos === extras.images.length) return videos === 1 ? 'Video' : `${videos} videos`
+    return extras.images.length === 1 ? 'Image' : `${extras.images.length} images`
+  }
   if (extras.attachments?.length) {
     const names = extras.attachments.map((a) => a.name)
     return `Attachment: ${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''}`

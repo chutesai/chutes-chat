@@ -18,7 +18,7 @@ import type { Page } from '@playwright/test'
 
 const LONG = 'dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE'
 const LONG_MODELS = [
-  { id: LONG, context_length: 1_048_576, supports_reasoning: true, supported_features: ['reasoning'], pricing: { prompt: 0.55, completion: 1.4 } },
+  { id: LONG, context_length: 1_048_576, supports_reasoning: true, supported_features: ['reasoning'], confidential_compute: true, pricing: { prompt: 0.55, completion: 1.4 } },
   { id: 'Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8-TEE', context_length: 262_144, pricing: { prompt: 0.22, completion: 0.95 } },
   { id: 'deepseek-ai/DeepSeek-V4.1-Flash-1214-TEE', context_length: 1_048_576, supports_reasoning: true, pricing: { prompt: 0.165, completion: 0.55 } },
 ]
@@ -83,7 +83,7 @@ test('a long model name keeps the selected-model button and the header at their 
       if (size.sidebar && !(await sidebar.isVisible())) await page.getByRole('button', { name: 'Toggle sidebar' }).click()
       if (size.sidebar) await expect(sidebar).toBeVisible()
 
-      const trigger = page.getByRole('button', { name: 'Model', exact: true })
+      const trigger = page.getByRole('button', { name: /^Model: / })
       await expect(trigger.getByTitle(LONG)).toBeAttached()
       const header = page.getByTestId('chat-main').locator('header').first()
       const headerBox = (await header.boundingBox())!
@@ -92,6 +92,13 @@ test('a long model name keeps the selected-model button and the header at their 
       expect(triggerBox.height).toBeLessThanOrEqual(36.5)
       expect(triggerBox.y).toBeGreaterThanOrEqual(headerBox.y)
       expect(triggerBox.y + triggerBox.height).toBeLessThanOrEqual(headerBox.y + headerBox.height)
+      // The selected model says TEE or Non-TEE at every width, inside the button.
+      const label = trigger.getByTestId('tee-label')
+      await expect(label).toHaveText(/^TEE/)
+      const labelBox = (await label.boundingBox())!
+      expect(labelBox.y).toBeGreaterThanOrEqual(triggerBox.y)
+      expect(labelBox.y + labelBox.height).toBeLessThanOrEqual(triggerBox.y + triggerBox.height)
+      expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(triggerBox.x + triggerBox.width)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 
       await trigger.click()

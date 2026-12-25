@@ -104,6 +104,7 @@ describe('decrypted blob types', () => {
     expect(safeBlobType('image/png')).toBe('image/png')
     expect(safeBlobType('IMAGE/JPEG; charset=x')).toBe('image/jpeg')
     expect(safeBlobType('application/pdf')).toBe('application/pdf')
+    expect(safeBlobType('video/mp4')).toBe('video/mp4')
     for (const risky of ['text/html', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', 'application/javascript', '', undefined]) {
       expect(safeBlobType(risky)).toBe('application/octet-stream')
     }

@@ -1,6 +1,6 @@
 import React from 'react'
 import { Link } from '@/lib/nav'
-import { ArrowLeft, Download, FileText, MessageSquare, Paperclip, Sparkles, Trash2 } from 'lucide-react'
+import { ArrowLeft, Download, FileText, Film, MessageSquare, Paperclip, Sparkles, Trash2 } from 'lucide-react'
 import { Wordmark } from '../brand'
 import { saveThemePreference } from '@/lib/stores/userSettingsStore'
 import { ThemeToggle } from '../theme-toggle'
@@ -90,7 +90,7 @@ function LibraryCard({ item, onOpenImage, onDelete }: {
           />
         ) : (
           <div className="flex h-full w-full items-center justify-center text-muted">
-            {metadata?.kind === 'pdf' ? <FileText className="h-10 w-10" strokeWidth={1.25} /> : <Paperclip className="h-10 w-10" strokeWidth={1.25} />}
+            {metadata?.kind === 'pdf' ? <FileText className="h-10 w-10" strokeWidth={1.25} /> : metadata?.kind === 'video' ? <Film className="h-10 w-10" strokeWidth={1.25} /> : <Paperclip className="h-10 w-10" strokeWidth={1.25} />}
           </div>
         )}
       </div>

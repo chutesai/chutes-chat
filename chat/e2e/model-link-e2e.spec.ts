@@ -7,7 +7,7 @@ import { API_URL, BASE_URL, DEFAULT_MODEL, E2E_PIN, TEST_MODE_HEADER, expectOk, 
  * model opens image mode; anything the lists don't have keeps the default model without an error.
  */
 
-const modelButton = (page: import('@playwright/test').Page) => page.getByRole('button', { name: 'Model', exact: true })
+const modelButton = (page: import('@playwright/test').Page) => page.getByRole('button', { name: /^Model(:|$)/ })
 const composerMode = (page: import('@playwright/test').Page, mode: 'Chat' | 'Image') =>
   page.getByRole('group', { name: 'Composer mode' }).getByRole('button', { name: mode })
 

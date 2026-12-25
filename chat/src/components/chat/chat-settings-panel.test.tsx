@@ -62,7 +62,7 @@ describe('ChatSettingsPanel tabs', () => {
   it('opens on the AI tab and remembers the tab the user switches to', () => {
     renderPanel()
     expect(screen.getByRole('tab', { name: 'AI' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('button', { name: 'Model' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Model(:|$)/ })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('tab', { name: 'Instructions' }))
     expect(screen.getByRole('tab', { name: 'Instructions' })).toHaveAttribute('aria-selected', 'true')
@@ -205,7 +205,7 @@ describe('ChatSettingsPanel AI', () => {
     vi.useFakeTimers()
     openChat()
     renderPanel()
-    fireEvent.click(screen.getByRole('button', { name: 'Model' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Model(:|$)/ }))
     fireEvent.click(screen.getByText('m-b'))
     expect(usePreferencesStore.getState().selectedModel).toBe('m-b')
     expect(api.updateChatModelSettings).not.toHaveBeenCalled()

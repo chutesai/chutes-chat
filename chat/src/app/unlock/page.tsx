@@ -6,6 +6,7 @@ import { pinKdfFromResponse } from '@/lib/pin-kdf'
 import { verifyPinZeroKnowledge } from '@/lib/session-key'
 import { beginStepUp, resetPinWithStepUp } from '@/lib/step-up'
 import { DeleteAccountButton } from '@/components/delete-account'
+import { chatsWithVideos, SIGN_OUT_WARNING } from '@/lib/pending-video-jobs'
 import { useEncryption } from '@/components/encryption-provider'
 import { StatusGate } from '@/components/status-gate'
 import { Button, Card, ErrorText, Notice, Spinner, TextInput } from '@/components/ui'
@@ -64,6 +65,12 @@ function UnlockForm() {
     }
   }
 
+  // Signing out forgets the video jobs kept in this browser.
+  const leave = async () => {
+    if (user && chatsWithVideos(user.id).size > 0 && !window.confirm(SIGN_OUT_WARNING)) return
+    await signOut()
+  }
+
   const handleReset = async () => {
     const confirmed = window.confirm(
       'Resetting your PIN permanently erases all of your encrypted chats. This cannot be undone. '
@@ -118,7 +125,7 @@ function UnlockForm() {
         ) : null}
       </form>
       <div className="flex items-center justify-between border-t border-border pt-4">
-        <Button variant="link" onClick={() => void signOut()} disabled={isVerifying || isResetting}>
+        <Button variant="link" onClick={() => void leave()} disabled={isVerifying || isResetting}>
           Sign out
         </Button>
         <Button variant="danger-link" onClick={handleReset} disabled={isVerifying || isResetting}>

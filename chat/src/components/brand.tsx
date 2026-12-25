@@ -19,7 +19,7 @@ export function ChutesMark({ className = '' }: { className?: string }) {
 }
 
 /**
- * "chutes" + "Chat" in copper (as vms.chutes.ai's "chutesVMs"). Sized by
+ * "Chutes" + "Chat" in copper (as vms.chutes.ai's "ChutesVMs"). Sized by
  * the parent's font size; the accessible name is "Chutes Chat".
  */
 export function Wordmark({ className = '' }: { className?: string }) {
@@ -31,7 +31,7 @@ export function Wordmark({ className = '' }: { className?: string }) {
     >
       <ChutesMark className="h-[0.82em]" />
       <span aria-hidden="true">
-        chutes<span className="font-normal tracking-[-0.02em] text-copper">Chat</span>
+        Chutes<span className="font-normal tracking-[-0.02em] text-copper">Chat</span>
       </span>
     </span>
   )

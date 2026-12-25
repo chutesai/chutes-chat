@@ -23,6 +23,8 @@ export interface ChatSidebarProps {
   onClose?: () => void
   /** The sun/moon toggle picked a theme (saved with the Appearance settings). */
   onThemeChange?: (mode: ThemeMode) => void
+  /** Chats with a video that is still being made or waits to be saved. */
+  videoChats?: ReadonlySet<string>
 }
 
 type Group = { label: string; chats: Chat[] }
@@ -55,9 +57,11 @@ export function groupChatsByActivity(chats: Chat[], now = Date.now()): Group[] {
   return groups.filter((g) => g.chats.length > 0)
 }
 
-function ChatRow({ chat, active, onOpen, onRename, onDuplicate, onDelete }: {
+function ChatRow({ chat, active, video, onOpen, onRename, onDuplicate, onDelete }: {
   chat: Chat
   active: boolean
+  /** A video of this chat is being made, or waits to be saved in it. */
+  video: boolean
   onOpen: () => void
   onRename: () => void
   onDuplicate: () => void
@@ -77,7 +81,8 @@ function ChatRow({ chat, active, onOpen, onRename, onDuplicate, onDelete }: {
         )}
       >
         <span className={cn('truncate text-sm', active && 'font-medium')}>{chatDisplayTitle(chat)}</span>
-        {preview ? <span className="mt-0.5 truncate text-xs text-muted">{preview}</span> : null}
+        {video ? <span className="mt-0.5 truncate text-xs text-copper" data-testid="chat-video">Video to come</span>
+          : preview ? <span className="mt-0.5 truncate text-xs text-muted">{preview}</span> : null}
       </button>
       <div className="absolute right-1 top-2">
         <IconButton
@@ -130,6 +135,7 @@ export function ChatSidebar({
   onSearch,
   onClose,
   onThemeChange,
+  videoChats,
 }: ChatSidebarProps) {
   const chats = useChatListStore((s) => s.chats)
   const isLoading = useChatListStore((s) => s.isLoading)
@@ -189,6 +195,7 @@ export function ChatSidebar({
                   key={chat.id}
                   chat={chat}
                   active={chat.id === activeChatId}
+                  video={Boolean(videoChats?.has(chat.id))}
                   onOpen={() => onOpenChat(chat.id)}
                   onRename={() => onRenameChat(chat.id)}
                   onDuplicate={() => onDuplicateChat(chat.id)}

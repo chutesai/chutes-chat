@@ -1,5 +1,6 @@
 /**
- * Everything a sign-out must remove, registered in one place.
+ * Everything that every way of signing out must remove, registered in one
+ * place.
  *
  * Imported by components/encryption-provider.tsx, which the root layout
  * renders on every page, so these cleanups are registered whichever page
@@ -22,7 +23,8 @@
  * this one.
  *
  * Clear-Site-Data: the explicit sign-out also asks the browser to drop the
- * origin's caches and storage (lib/api.ts `signOut`).
+ * origin's caches and storage, and removes the kept video jobs
+ * (lib/api.ts `signOut`).
  */
 
 import { AUTH_STORAGE_KEYS, SESSION_KEY_STORAGE_KEY, auth } from './auth'

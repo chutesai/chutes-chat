@@ -11,6 +11,11 @@ export interface Env {
 export const UPSTREAM_TIMEOUT_MS = 125_000;
 // A non-streaming image/audio cord may finish near the API's 150s deadline.
 export const CHUTE_UPSTREAM_TIMEOUT_MS = 160_000;
+/**
+ * The length of a download that the backend streams without a Content-Length, because Cloud Run refuses one that states
+ * more than 32 MiB.
+ */
+export const LENGTH_HEADER = 'x-chutes-download-length';
 
 const hopByHopHeaders = [
   'connection',
@@ -54,6 +59,23 @@ function backendUrl(origin: string, incoming: URL): URL {
   target.pathname = backendAuthPath(incoming.pathname);
   target.search = incoming.search;
   return target;
+}
+
+/** The Workers runtime's own: it passes exactly this many bytes, and the answer it is the body of states them. */
+declare const FixedLengthStream: new (length: number) => TransformStream<Uint8Array, Uint8Array>;
+
+/**
+ * The answer's body, held to the length that the backend stated in LENGTH_HEADER, which is taken from `headers`. When the
+ * backend breaks a stream off, the runtime ends an answer of unknown length to the client as if it were whole. With a length
+ * it states the Content-Length, and a client that gets less knows it. An answer without the header, without a body, or with an
+ * encoded one, which the runtime decodes on the way, passes unchanged.
+ */
+function wholeOrBroken(method: string, body: ReadableStream<Uint8Array> | null, headers: Headers): ReadableStream<Uint8Array> | null {
+  const length = headers.get(LENGTH_HEADER);
+  headers.delete(LENGTH_HEADER);
+  const encoded = (headers.get('content-encoding') ?? 'identity').trim().toLowerCase() !== 'identity';
+  if (!body || method === 'HEAD' || encoded || !/^[1-9][0-9]{0,14}$/.test(length ?? '')) return body;
+  return body.pipeThrough(new FixedLengthStream(Number(length)));
 }
 
 function readRetryDelay(milliseconds: number, signal: AbortSignal): Promise<void> {
@@ -140,7 +162,7 @@ export async function handleRequest(
     responseHeaders.set('x-robots-tag', 'noindex, nofollow');
     if (incoming.pathname.startsWith('/api/compute/')) responseHeaders.set('cache-control', 'no-store');
     // Do not read the body here: this preserves streaming and backpressure.
-    return new Response(upstream.body, {
+    return new Response(wholeOrBroken(request.method, upstream.body, responseHeaders), {
       status: upstream.status,
       statusText: upstream.statusText,
       headers: responseHeaders,

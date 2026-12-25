@@ -39,8 +39,14 @@ import { chatPrivacy, E2EStatusLine, e2eSessionOn } from './e2e-status'
 import { ChatMessageList } from './chat-message-list'
 import { ChatSettingsPanel } from './chat-settings-panel'
 import { ShareDialog } from '../share/share-dialog'
-import { ComposerModeSwitch, ImageModelPicker, imageModeBlockReason, ToolToggles } from './composer-toolbar'
-import { getImageModels, imageModelKey } from '@/lib/api'
+import { ComposerModeSwitch, ImageModelPicker, imageModeBlockReason, ToolToggles, VideoOptions, videoChoice, videoModeBlockReason } from './composer-toolbar'
+import { getFileUsage, getImageModels, getMediaModels, imageModelKey, mediaImageModel } from '@/lib/api'
+import { MAX_VIDEO_BYTES } from '@/lib/file-upload'
+import { describeMediaPrice, mayNotFit, MEDIA_TRUST_NOTE, videoBytes } from '@/lib/media-pricing'
+import { MediaFailureNotice, MediaJobNotice } from './media-job-notice'
+import { e2eImageModel } from '@/lib/e2e/models'
+import { RESULT_HOURS } from '@/lib/pending-video-jobs'
+import { useMediaJobStore } from '@/lib/stores/mediaJobStore'
 import { useImageGenerationStore } from '@/lib/stores/imageGenerationStore'
 import { BalanceBadge, BillingErrorBanner, ChutesBilledNotice } from './chutes-billing'
 import { ContextDetailsModal } from './context-details-modal'
@@ -166,15 +172,69 @@ export function ChatInterface({
   const draftKey = incognito ? INCOGNITO_DRAFT_KEY : chatId ?? 'new'
   const composerAttachments = useComposerAttachments(draftKey)
   const composerMode = usePreferencesStore((s) => s.composerMode)
-  const imageModels = usePreferencesStore((s) => s.imageModels)
+  const chutesImageModels = usePreferencesStore((s) => s.imageModels)
   const imageModelsLoaded = usePreferencesStore((s) => s.imageModelsLoaded)
+  const mediaModels = usePreferencesStore((s) => s.mediaModels)
+  const mediaModelsLoaded = usePreferencesStore((s) => s.mediaModelsLoaded)
+  const selectedVideoModelId = usePreferencesStore((s) => s.selectedVideoModel)
+  const videoDuration = usePreferencesStore((s) => s.videoDuration)
+  const videoResolution = usePreferencesStore((s) => s.videoResolution)
+  const videoAspectRatio = usePreferencesStore((s) => s.videoAspectRatio)
+  // Image mode lists the Chutes image models and, after them, the media image models the catalog lists.
+  const imageModels = React.useMemo(
+    () => [...chutesImageModels, ...mediaModels.filter((m) => m.kind === 'image').map(mediaImageModel)],
+    [chutesImageModels, mediaModels],
+  )
+  const videoModels = React.useMemo(() => mediaModels.filter((m) => m.kind === 'video'), [mediaModels])
+  const selectedVideoModel = videoModels.find((m) => m.id === selectedVideoModelId) ?? videoModels[0]
+  const videoSelection = videoChoice(selectedVideoModel, { videoDuration, videoResolution, videoAspectRatio }, composerAttachments.length > 0)
   const selectedImageModelKey = usePreferencesStore((s) => s.selectedImageModel)
   const selectedImageModel = imageModels.find((m) => imageModelKey(m) === selectedImageModelKey)
   const imageMode = composerMode === 'image'
+  const videoMode = composerMode === 'video' && videoModels.length > 0
   const imageFailure = useImageGenerationStore((s) => (s.failure && s.failure.chatId === chatId ? s.failure : null))
-  const sendBlockedReason = imageMode
-    ? imageModeBlockReason({ modelsLoaded: imageModelsLoaded, models: imageModels, selected: selectedImageModel, attachments: composerAttachments })
-    : imageInputBlockReason(selectedModelInfo ?? { id: selectedModel }, composerAttachments)
+  const sendBlockedReason = videoMode
+    ? videoModeBlockReason(selectedVideoModel, composerAttachments)
+    : imageMode
+      ? imageModeBlockReason({ modelsLoaded: imageModelsLoaded, models: imageModels, selected: selectedImageModel, attachments: composerAttachments })
+      : imageInputBlockReason(selectedModelInfo ?? { id: selectedModel }, composerAttachments)
+
+  // Videos are large: say it before one is made that may not fit in the account's storage.
+  const [fileUsage, setFileUsage] = React.useState<{ used: number; limit: number } | null>(null)
+  React.useEffect(() => {
+    if (!videoMode || incognito || isStreaming) return
+    let cancelled = false
+    getFileUsage().then((usage) => { if (!cancelled) setFileUsage(usage) }).catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [videoMode, incognito, isStreaming])
+
+  // Video jobs of this chat whose video isn't in it yet (a reload, a closed tab).
+  React.useEffect(() => {
+    if (chatId && !loading) void messageOps.resumeVideoJobs(chatId)
+  }, [chatId, loading])
+
+  // The media models, once per page (the server caches the catalog for 5 minutes). A failure lists none: video
+  // mode stays hidden and image mode shows the Chutes image models only.
+  React.useEffect(() => {
+    if (mediaModelsLoaded) return
+    let cancelled = false
+    getMediaModels()
+      .then(({ models }) => {
+        if (!cancelled) usePreferencesStore.getState().set({ mediaModels: models, mediaModelsLoaded: true })
+      })
+      .catch(() => {
+        if (!cancelled) usePreferencesStore.getState().set({ mediaModels: [], mediaModelsLoaded: true })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [mediaModelsLoaded])
+  // A remembered video mode with no video model listed goes back to Chat.
+  React.useEffect(() => {
+    if (composerMode === 'video' && mediaModelsLoaded && videoModels.length === 0) usePreferencesStore.getState().set({ composerMode: 'chat' })
+  }, [composerMode, mediaModelsLoaded, videoModels.length])
 
   // Image mode: load the image models once (the server caches the allowlist
   // for 5 minutes). The chosen model is kept as long as it's still listed.
@@ -185,7 +245,8 @@ export function ChatInterface({
       .then(({ models, defaults }) => {
         if (cancelled) return
         const prefs = usePreferencesStore.getState()
-        const keep = models.some((m) => imageModelKey(m) === prefs.selectedImageModel)
+        const mediaImages = prefs.mediaModels.filter((m) => m.kind === 'image').map(mediaImageModel)
+        const keep = [...models, ...mediaImages].some((m) => imageModelKey(m) === prefs.selectedImageModel)
         const fallback = (defaults.generate ? models.find((m) => m.kind === 'generate' && m.id === defaults.generate) : undefined)
           ?? models.find((m) => m.kind === 'generate')
           ?? models[0]
@@ -269,13 +330,19 @@ export function ChatInterface({
       return false
     }
     const prefs = usePreferencesStore.getState()
-    const imageModelInfo = imageMode ? prefs.imageModels.find((m) => imageModelKey(m) === prefs.selectedImageModel) : undefined
-    const imageModel = imageModelInfo?.id ?? null
-    if (imageMode && !imageModel) return false
-    if (imageModelInfo?.prompt_max_length && content.length > imageModelInfo.prompt_max_length) {
-      dialogs.showAlert(`${imageModelInfo.name || imageModelInfo.id} takes prompts of up to ${imageModelInfo.prompt_max_length} characters.`, { type: 'warning' })
+    const imageModelInfo = imageMode ? imageModels.find((m) => imageModelKey(m) === prefs.selectedImageModel) : undefined
+    const videoModelInfo = videoMode ? selectedVideoModel : undefined
+    const imageModel = imageModelInfo?.id ?? videoModelInfo?.id ?? null
+    if ((imageMode || videoMode) && !imageModel) return false
+    const promptMax = imageModelInfo?.prompt_max_length ?? videoModelInfo?.prompt_max_length
+    if (promptMax && content.length > promptMax) {
+      const name = imageModelInfo?.name || videoModelInfo?.name || imageModel
+      dialogs.showAlert(`${name} takes prompts of up to ${promptMax} characters.`, { type: 'warning' })
       return false
     }
+    const video = videoModelInfo
+      ? Object.fromEntries(Object.entries(videoChoice(videoModelInfo, prefs, Boolean(attachments?.length))).filter(([, v]) => v !== undefined))
+      : undefined
     let targetChat = chat
     if (!targetChat) {
       targetChat = await onCreateChat()
@@ -284,22 +351,35 @@ export function ChatInterface({
     const firstMessage = useMessageGraphStore.getState().nodes.size === 0
     const target = targetChat
     let userMessageStored = false
+    let release = (_sent: boolean) => {}
+    const released = new Promise<boolean>((resolve) => { release = resolve })
     const onUserMessageCreated = () => {
       userMessageStored = true
+      // A video takes minutes: the composer is free once its message is in the chat, here and in every other chat.
+      if (video) release(true)
       const titleSource = content.trim() || describeExtras({ attachments }) || ''
       if (firstMessage) void autoTitleChat(target.id, titleSource, creds)
     }
-    const { sent } = imageModel
-      ? await messageOps.generateImageMessage({ prompt: content, model: imageModel, attachments, onUserMessageCreated })
-      : await messageOps.composeSendMessage({ content, attachments, onUserMessageCreated })
-    if (sent && firstMessage) {
-      const exchange = firstExchange(target.id)
-      if (exchange) void generateChatTitle(target.id, exchange.user, exchange.reply, creds)
+    const run = async () => {
+      const { sent } = imageModel
+        ? await messageOps.generateImageMessage({
+            prompt: content,
+            model: imageModel,
+            attachments,
+            onUserMessageCreated,
+            ...(video ? { video } : {}),
+          })
+        : await messageOps.composeSendMessage({ content, attachments, onUserMessageCreated })
+      if (sent && firstMessage) {
+        const exchange = firstExchange(target.id)
+        if (exchange) void generateChatTitle(target.id, exchange.user, exchange.reply, creds)
+      }
+      // Once the message is in the chat the composer must not get it back,
+      // even when the reply failed or the user moved to another chat meanwhile.
+      return sent || userMessageStored
     }
-    // Once the message is in the chat the composer must not get it back,
-    // even when the reply failed or the user moved to another chat meanwhile.
-    return sent || userMessageStored
-  }, [chat, creds, onCreateChat, editingMessageId, dialogs, imageMode])
+    return Promise.race([run(), released])
+  }, [chat, creds, onCreateChat, editingMessageId, dialogs, imageMode, videoMode, imageModels, selectedVideoModel])
 
   const changeModel = (target: string) => {
     if (target === selectedModel) return
@@ -348,7 +428,14 @@ export function ChatInterface({
     return limit ? `${used} / ${limit}` : `${used} tokens`
   })()
 
-  const e2eModel = chatPrivacy(selectedModel, selectedModelInfo) === 'e2e'
+  // What the next message goes to: the chat model, or in image and video mode the model picked there. Only what that one
+  // does may be promised here.
+  const e2eModel = videoMode
+    ? false
+    : imageMode
+      ? e2eSessionOn() && Boolean(selectedImageModel && !selectedImageModel.media && e2eImageModel(selectedImageModel.id, selectedImageModel.kind))
+      : chatPrivacy(selectedModel, selectedModelInfo) === 'e2e'
+  const notE2EMedia = videoMode || (imageMode && Boolean(selectedImageModel?.media))
   const emptyState = incognito ? (
     <div className="w-full max-w-md" data-testid="incognito-empty-state">
       <p className="eyebrow inline-flex items-center gap-1.5" data-testid="chat-eyebrow">
@@ -357,7 +444,7 @@ export function ChatInterface({
       </p>
       <h1 className="mt-3 text-[34px] font-medium leading-[1.1] tracking-[-0.03em] text-fg">How can I help?</h1>
       <p className="mt-4 text-[15px] leading-relaxed text-reading">
-        {e2eModel ? 'Messages are encrypted in this browser to a verified TEE instance. ' : null}
+        {e2eModel ? 'Messages are encrypted in this browser to a verified TEE instance. ' : notE2EMedia ? 'This model is not end-to-end encrypted: its servers can read what you send. ' : null}
         This chat isn&apos;t saved: it ends when you reload, close this tab or start another chat, and can&apos;t be
         opened again.
       </p>
@@ -382,7 +469,9 @@ export function ChatInterface({
           <p className="mt-4 text-[15px] leading-relaxed text-reading">
             {e2eModel
               ? 'Messages are encrypted in this browser to a verified TEE instance, and stored encrypted. '
-              : 'Messages are encrypted in this browser before they are stored. '}
+              : notE2EMedia
+                ? 'This model is not end-to-end encrypted: its servers can read what you send. Chats are encrypted in this browser before they are stored. '
+                : 'Messages are encrypted in this browser before they are stored. '}
             Each reply is billed to your Chutes balance at the model&apos;s price.
           </p>
           <div className="mt-6 border-t border-border pt-4">
@@ -457,6 +546,8 @@ export function ChatInterface({
         <div className="mx-auto w-full max-w-lg min-w-0">
           <ModelSelect
             aria-label="Model"
+            // In image and video mode another model runs, which carries its own label.
+            showTee={!imageMode && !videoMode}
             value={selectedModel}
             onChange={changeModel}
             models={availableModels}
@@ -565,11 +656,14 @@ export function ChatInterface({
             creds={creds}
             sendBlockedReason={sendBlockedReason}
             onAttachError={onAttachError}
-            attachMode={imageMode ? 'images' : 'all'}
-            requireText={imageMode}
-            placeholder={imageMode
-              ? (composerAttachments.length > 0 ? 'Describe how to change the attached image' : 'Describe the image to create')
-              : 'Message'}
+            attachMode={videoMode ? (selectedVideoModel?.first_frame ? 'images' : 'none') : imageMode ? 'images' : 'all'}
+            attachLabel={videoMode ? 'Attach a picture to start the video from' : undefined}
+            requireText={imageMode || videoMode}
+            placeholder={videoMode
+              ? (composerAttachments.length > 0 ? 'Describe what happens after this picture' : 'Describe the video to create')
+              : imageMode
+                ? (composerAttachments.length > 0 ? 'Describe how to change the attached image' : 'Describe the image to create')
+                : 'Message'}
             footerNote={(
               <>
                 {incognito ? (
@@ -578,7 +672,37 @@ export function ChatInterface({
                     Incognito chat: not saved, gone when you leave or reload.{' '}
                   </span>
                 ) : null}
-                {imageMode
+                {videoMode ? (
+                  <span data-testid="media-trust-note">
+                    {MEDIA_TRUST_NOTE}{' '}
+                    {(() => {
+                      const price = describeMediaPrice(selectedVideoModel?.pricing, videoSelection)
+                      return price ? <span data-testid="media-price">{price}. </span> : null
+                    })()}
+                    {incognito
+                      ? `A finished video is charged to your Chutes balance, and the servers keep it for download for ${RESULT_HOURS} hours. If you leave or reload while it is being made, it is lost here and may still be charged.`
+                      : `A finished video is charged to your Chutes balance. Your chat stores it encrypted; the servers also keep it for download for ${RESULT_HOURS} hours.`}
+                    {videoBytes(videoSelection) > MAX_VIDEO_BYTES ? (
+                      <span className="block" data-testid="size-note">
+                        A video this long can be larger than the {MAX_VIDEO_BYTES / (1024 * 1024)} MB a chat stores. You then get it as a download.
+                      </span>
+                    ) : null}
+                    {!incognito && mayNotFit(fileUsage, videoSelection) ? (
+                      <span className="block font-medium text-warning" data-testid="storage-note">
+                        Your file storage is nearly full, so this video may not fit. Delete files in the library first, or download the video when it is done.
+                      </span>
+                    ) : null}
+                  </span>
+                ) : imageMode && selectedImageModel?.media ? (
+                  <span data-testid="media-trust-note">
+                    {MEDIA_TRUST_NOTE}{' '}
+                    {(() => {
+                      const price = describeMediaPrice(selectedImageModel.media_pricing)
+                      return price ? <span data-testid="media-price">{price}. </span> : null
+                    })()}
+                    {incognito ? 'Images are billed to your Chutes balance.' : 'Images are billed to your Chutes balance and stored encrypted.'}
+                  </span>
+                ) : imageMode
                   ? (e2eSessionOn()
                       ? (incognito
                           ? 'Images are made end-to-end encrypted by the image model you pick and billed to your Chutes balance.'
@@ -591,8 +715,10 @@ export function ChatInterface({
             )}
             toolbar={(
               <>
-                <ComposerModeSwitch disabled={isStreaming} />
-                {imageMode ? (
+                <ComposerModeSwitch disabled={isStreaming} videoAvailable={videoModels.length > 0} />
+                {videoMode ? (
+                  <VideoOptions models={videoModels} disabled={isStreaming} picture={composerAttachments.length > 0} />
+                ) : imageMode ? (
                   <ImageModelPicker
                     models={imageModels}
                     value={selectedImageModelKey}
@@ -604,9 +730,14 @@ export function ChatInterface({
                 )}
               </>
             )}
-            onStop={() => messageOps.stopGeneration(true)}
+            onStop={() => {
+              // A running video asks first: it may be finished and charged all the same.
+              const video = Object.values(useMediaJobStore.getState().jobs).find((job) => job.chatId === chatId && !job.stopping)
+              if (video) useMediaJobStore.getState().update(video.runId, { asking: true })
+              else messageOps.stopGeneration(true)
+            }}
             isStreaming={isStreaming}
-            disabled={loading || !modelsLoaded || (imageMode && !imageModelsLoaded)}
+            disabled={loading || !modelsLoaded || (imageMode && !imageModelsLoaded) || (composerMode === 'video' && !mediaModelsLoaded)}
             disabledReason={loading ? 'Opening chat…' : imageMode && modelsLoaded ? 'Loading image models…' : 'Loading models…'}
             enterToSend={ui.enter_to_send}
             notice={
@@ -614,17 +745,16 @@ export function ChatInterface({
                 {billingError ? (
                   <div className="mb-2"><BillingErrorBanner kind={billingError} onDismiss={onDismissBillingError} /></div>
                 ) : null}
+                <MediaJobNotice chatId={chatId} modelName={(id) => videoModels.find((m) => m.id === id)?.name || id} />
                 {imageFailure ? (
-                  <div role="alert" className="mb-2 flex flex-wrap items-center gap-2 border-l-2 border-danger bg-danger-surface px-3 py-2 text-sm" data-testid="image-generation-error">
-                    <span className="min-w-0 flex-1">
-                      Image generation with <span className="font-medium">{imageModels.find((m) => m.id === imageFailure.model)?.name || imageFailure.model}</span> failed: {imageFailure.message}
-                    </span>
-                    <SmallButton variant="primary" disabled={isStreaming} onClick={() => void messageOps.retryImageGeneration()}>Retry</SmallButton>
-                    <SmallButton variant="ghost" onClick={() => useImageGenerationStore.getState().setFailure(null)}>Dismiss</SmallButton>
-                  </div>
+                  <MediaFailureNotice
+                    failure={imageFailure}
+                    modelName={[...videoModels, ...imageModels].find((m) => m.id === imageFailure.model)?.name || imageFailure.model}
+                    disabled={isStreaming}
+                  />
                 ) : null}
                 {/* One billing message at a time: a refused send's banner says what the balance notice would. */}
-                {imageMode || billingError ? null : (
+                {imageMode || videoMode || billingError ? null : (
                   <ChutesBilledNotice model={selectedModelInfo} busy={isStreaming} contextTokens={contextStats?.final_tokens ?? undefined} />
                 )}
               </>

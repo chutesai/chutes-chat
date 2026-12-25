@@ -7,7 +7,7 @@ import { defineConfig, devices } from '@playwright/test'
  * The chat Playwright e2e suite:
  * `pnpm test:chat:e2e` starts its own backend and frontend on dedicated ports and never reuses or touches anything
  * else:
- *   - backend: chat/e2e/e2e-backend.sh — the site API (E2E_BACKEND_DIR, default a sibling chutes-website-api) in
+ *   - backend: chat/e2e/e2e-backend.sh — the site API (its checkout is E2E_BACKEND_DIR) in
  *     development mode serving the chat site only, on E2E_BACKEND_PORT, a throwaway SQLite database recreated per
  *     run, random keys, chat test login on, the model catalog from chat/e2e/fixtures/model-catalog.json;
  *   - frontend: chat/e2e/e2e-frontend.sh — `astro build` of chat/ in test mode (PUBLIC_CHAT_TEST_MODE=true: the

@@ -119,6 +119,15 @@ describe('payload helpers', () => {
     expect(describeExtras({ attachments: [attachment] })).toBe('Attachment: a.png')
     expect(describeExtras({})).toBeUndefined()
   })
+
+  it('round-trips a generated video with its choices', () => {
+    const video = { file_id: 'v1', prompt: 'a fox', model: 'example/video-model', mime: 'video/mp4', duration: 5, resolution: '720p', aspect_ratio: '16:9', sound: false, charge: 0.25 }
+    const decoded = decodeMessageContent(encodeMessagePayload('', { images: [video], tools: [{ type: 'generate_video', status: 'done' }] }))
+    expect(decoded.images).toEqual([video])
+    expect(decoded.tools).toEqual([{ type: 'generate_video', status: 'done' }])
+    expect(referencedFileIds(decoded)).toEqual(['v1'])
+    expect(describeExtras({ images: [video] })).toBe('Video')
+  })
 })
 
 describe('encrypt/decrypt message content', () => {

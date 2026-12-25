@@ -17,6 +17,7 @@ import * as api from './api'
 import {
   encryptFileBytes,
   encryptFileMetadata,
+  encryptFileParts,
   FILE_ENC_VERSION,
   generateFileKey,
   sha256Hex,
@@ -29,6 +30,21 @@ import type { EncryptionCredentials } from './utils/encryptionHelper'
 
 /** Per-file cap the server enforces (25 MB of plaintext; the ciphertext adds 28 bytes). */
 export const MAX_FILE_BYTES = 25 * 1024 * 1024
+/** The cap of a generated video. */
+export const MAX_VIDEO_BYTES = 200 * 1024 * 1024
+/**
+ * Encrypting a video takes about four times its size in memory. Above this a phone offers its download, and saves it
+ * only when asked to: a page that runs out of memory is closed by the phone.
+ */
+export const PHONE_VIDEO_BYTES = 60 * 1024 * 1024
+
+export function isPhone(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const hints = (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData
+  return hints?.mobile === true || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+    // An iPad asks for desktop pages under a Mac's name.
+    || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+}
 
 export interface ThumbnailInput {
   bytes: Uint8Array
@@ -56,8 +72,8 @@ export interface UploadEncryptedFileResult {
 }
 
 export class FileTooLargeError extends Error {
-  constructor(public readonly fileName: string, public readonly size: number) {
-    super(`${fileName} is larger than the 25 MB limit.`)
+  constructor(public readonly fileName: string, public readonly size: number, limit = MAX_FILE_BYTES) {
+    super(`${fileName} is larger than the ${limit / (1024 * 1024)} MB limit.`)
     this.name = 'FileTooLargeError'
   }
 }
@@ -134,12 +150,20 @@ async function keepInMemory(input: UploadEncryptedFileInput): Promise<UploadEncr
 /** Encrypt and upload a file (and its thumbnail). Resolves the completed file's ids and metadata. */
 export async function uploadEncryptedFile(input: UploadEncryptedFileInput): Promise<UploadEncryptedFileResult> {
   const { bytes, creds, signal } = input
-  if (bytes.byteLength > MAX_FILE_BYTES) throw new FileTooLargeError(input.metadata.name, bytes.byteLength)
+  const video = input.purpose === 'generated' && input.metadata.kind === 'video'
+  const limit = video ? MAX_VIDEO_BYTES : MAX_FILE_BYTES
+  if (bytes.byteLength > limit) throw new FileTooLargeError(input.metadata.name, bytes.byteLength, limit)
   if (input.incognito) return keepInMemory(input)
 
   const fileKey = await generateFileKey()
-  const [ciphertext, sha256] = await Promise.all([encryptFileBytes(bytes, fileKey), sha256Hex(bytes)])
-  const created = await api.createFile({ size: ciphertext.byteLength, purpose: input.purpose })
+  // A video is hashed and encrypted one after the other, as each works on a copy of its own, and goes up in its two parts.
+  const [ciphertext, sha256] = video
+    ? await (async () => {
+        const hash = await sha256Hex(bytes)
+        return [new Blob(await encryptFileParts(bytes, fileKey) as BlobPart[]), hash] as const
+      })()
+    : await Promise.all([encryptFileBytes(bytes, fileKey), sha256Hex(bytes)])
+  const created = await api.createFile({ size: ciphertext instanceof Blob ? ciphertext.size : ciphertext.byteLength, purpose: input.purpose })
   try {
     const thumbnailId = input.thumbnail ? await uploadThumbnail(created.file_id, input.thumbnail, creds, signal) : undefined
     await api.uploadFileBlob(created.upload, ciphertext, signal)

@@ -50,6 +50,8 @@ export class DecryptionAbortedError extends Error {
 const INERT_BLOB_TYPES = new Set([
   'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif',
   'application/pdf', 'text/plain', 'text/markdown', 'text/csv', 'application/json',
+  // A player goes by the type: Safari plays no video without it.
+  'video/mp4', 'video/webm',
 ])
 
 export function safeBlobType(mime: string | null | undefined): string {

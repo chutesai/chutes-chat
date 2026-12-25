@@ -19,7 +19,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # The site API checkout with the chat routes (app/chat) and its uv environment (.venv): E2E_BACKEND_DIR, else a sibling
-# checkout named chutes-website-api.
+# checkout.
 BACKEND="${E2E_BACKEND_DIR:-$ROOT/../chutes-website-api}"
 if [ ! -d "$BACKEND/app" ]; then
   echo "e2e-backend: no site API checkout at $BACKEND; set E2E_BACKEND_DIR" >&2

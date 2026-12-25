@@ -174,7 +174,8 @@ class SessionClient {
   // here at module-init time so clearAuth() can wipe them synchronously without a circular import. clearAuth runs on
   // sign-out and on every 401, which also covers a user switch in the same tab. Everything stored in the browser
   // (drafts, search index, pending share, file cache, the stored DEK, caches) is registered by lib/session-cleanup.ts,
-  // which every page loads. UI state (the EncryptionProvider) subscribes too, and unsubscribes on unmount.
+  // which every page loads; only the kept video jobs stay until an explicit sign-out (`signOut` in lib/api.ts). UI state
+  // (the EncryptionProvider) subscribes too, and unsubscribes on unmount.
   private static _secretsCleaners: Array<() => void> = []
 
   static onAuthCleared(cb: () => void): () => void {

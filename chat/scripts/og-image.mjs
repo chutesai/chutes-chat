@@ -49,7 +49,7 @@ html,body{width:${WIDTH}px;height:${HEIGHT}px;overflow:hidden;background:${PAPER
 .big{position:absolute;right:72px;top:228px}
 </style></head><body>
 <div class="panel"></div>
-<div class="line brand" style="top:66px;line-height:1">${mark(45, INK)}<div>chutes<span>Chat</span></div></div>
+<div class="line brand" style="top:66px;line-height:1">${mark(45, INK)}<div>Chutes<span>Chat</span></div></div>
 <div class="rule" style="top:128px"></div>
 <div class="big">${mark(250, INK)}</div>
 <div class="line title" style="top:278px">Chutes Chat</div>

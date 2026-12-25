@@ -62,6 +62,12 @@ export async function encryptFileBytes(bytes: Uint8Array, key: CryptoKey): Promi
   return out
 }
 
+/** The same blob in its two parts, without the copy that joins them: a large video needs the memory. */
+export async function encryptFileParts(bytes: Uint8Array, key: CryptoKey): Promise<[iv: Uint8Array, ciphertext: Uint8Array]> {
+  const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES))
+  return [iv, new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv as BufferSource }, key, bytes as BufferSource))]
+}
+
 /** Inverse of `encryptFileBytes`. Throws (OperationError) on a wrong key or tampered blob. */
 export async function decryptFileBytes(blob: ArrayBuffer | Uint8Array, key: CryptoKey): Promise<Uint8Array> {
   const data = blob instanceof Uint8Array ? blob : new Uint8Array(blob)
@@ -110,7 +116,7 @@ export async function encryptFileMetadata(metadata: FileMetadata, fileId: string
 /** The enc_version of a file record's key and metadata (ENC_VERSION for every new upload). */
 export const FILE_ENC_VERSION = ENC_VERSION
 
-const KINDS = new Set<AttachmentKind>(['image', 'text', 'pdf'])
+const KINDS = new Set<AttachmentKind>(['image', 'text', 'pdf', 'video'])
 
 /** Decrypt and validate file metadata (encrypted for `fileId`). */
 export async function decryptFileMetadata(

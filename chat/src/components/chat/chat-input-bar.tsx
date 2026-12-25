@@ -37,6 +37,8 @@ export interface ChatInputBarProps {
   creds?: EncryptionCredentials | null
   /** `images`: image mode (attached images are edited); `none`: no attach button. */
   attachMode?: 'all' | 'images' | 'none'
+  /** The attach button's name, when it isn't the mode's own. */
+  attachLabel?: string
   /** Why the current draft can't be sent (shown above the box; Send is disabled). */
   sendBlockedReason?: string | null
   /** Controls next to the attach button (tool toggles, image-mode controls). */
@@ -105,6 +107,7 @@ export function ChatInputBar({
   notice,
   creds = null,
   attachMode = 'all',
+  attachLabel,
   sendBlockedReason = null,
   toolbar,
   onAttachError,
@@ -268,7 +271,7 @@ export function ChatInputBar({
             {canAttach ? (
               <>
                 <IconButton
-                  label={attachMode === 'images' ? 'Attach images to edit' : 'Attach files'}
+                  label={attachLabel ?? (attachMode === 'images' ? 'Attach images to edit' : 'Attach files')}
                   className="h-7 w-7"
                   disabled={disabled}
                   onClick={() => fileInputRef.current?.click()}

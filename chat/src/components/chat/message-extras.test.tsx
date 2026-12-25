@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/lib/hooks/useDecryptedFile', async () => {
   const downloadDecryptedFile = vi.fn(async () => {})
   return {
-    useDecryptedFileUrl: (fileId?: string) => (fileId === 'gone'
+    useDecryptedFileUrl: (fileId?: string, enabled = true) => (!enabled ? { status: 'idle', retry: vi.fn() } : fileId === 'gone'
       ? { status: 'deleted', retry: vi.fn() }
       : fileId ? { status: 'ready', url: `blob:${fileId}`, metadata: { name: `${fileId}.png`, mime: 'image/png' }, retry: vi.fn() } : { status: 'idle', retry: vi.fn() }),
     downloadDecryptedFile,
@@ -15,9 +15,22 @@ vi.mock('@/lib/hooks/useDecryptedFile', async () => {
 })
 
 import { downloadDecryptedFile } from '@/lib/hooks/useDecryptedFile'
-import { MessageExtrasView } from './message-extras'
+import { GeneratedVideo, MessageExtrasView } from './message-extras'
 
 afterEach(() => cleanup())
+
+describe('GeneratedVideo', () => {
+  it('plays a small video at once and loads a large one only on a click', () => {
+    const video = { file_id: 'v1', prompt: 'x', model: 'm', mime: 'video/mp4', duration: 5, charge: 0.25 }
+    const { rerender } = render(<GeneratedVideo index={0} video={{ ...video, size: 5 * 1024 * 1024 }} />)
+    expect(screen.getByTestId('generated-video')).toHaveAttribute('src', 'blob:v1')
+    expect(screen.getByText('5 s · cost $0.25')).toBeInTheDocument()
+    rerender(<GeneratedVideo key="large" index={0} video={{ ...video, size: 138 * 1024 * 1024 }} />)
+    expect(screen.queryByTestId('generated-video')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Load video (138 MB)' }))
+    expect(screen.getByTestId('generated-video')).toHaveAttribute('src', 'blob:v1')
+  })
+})
 
 describe('MessageExtrasView', () => {
   it('renders live tool status rows', () => {

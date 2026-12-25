@@ -29,7 +29,7 @@ export const test = base.extend<{ autoUnlock: void }, { secBackend: boolean }>({
 
 export const SEC_BACKEND_REASON =
   'Needs the chat routes of the site API (enc_version 3, pin_kdf, step-up, /messages/batch/reencrypt): ' +
-  'run with E2E_BACKEND_DIR=<chutes-website-api checkout with app/chat>'
+  'run with E2E_BACKEND_DIR=<its checkout, with app/chat>'
 
 /**
  * Whether the e2e backend has the chat routes: the reencrypt route answers

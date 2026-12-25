@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 vi.mock('@/lib/hooks/useModelUtilization', () => ({
   useModelUtilization: () => new Map([['Qwen/Qwen3.6-27B-TEE', 0.62]]),
@@ -12,13 +12,15 @@ vi.mock('@/lib/api', async (importOriginal) => ({
 }))
 
 import * as api from '@/lib/api'
+import { auth } from '@/lib/auth'
 import type { ModelInfo } from '@/lib/types'
 import { useChutesBalanceStore } from '@/lib/stores/chutesBalanceStore'
 import { formatContextLength, ModelSelect, modelPriceTitle, splitModelId } from './model-select'
+import { teeState } from './tee-label'
 
 const MODELS: ModelInfo[] = [
   { id: 'zai-org/GLM-5.3', pricing: { prompt: 1.225, completion: 3.85 }, context_length: 200_000 },
-  { id: 'Qwen/Qwen3.6-27B-TEE', pricing: { prompt: 0.1, completion: 0.4 }, supports_reasoning: true },
+  { id: 'Qwen/Qwen3.6-27B-TEE', pricing: { prompt: 0.1, completion: 0.4 }, supports_reasoning: true, confidential_compute: true },
   { id: 'deepseek-ai/DeepSeek-V4-Pro-0813', pricing: { prompt: 0.85, completion: 2.65 } },
   { id: 'moonshotai/Kimi-K2.6-TEE' },
 ]
@@ -106,7 +108,7 @@ describe('ModelSelect', () => {
     expect(within(long).getByTestId('model-org')).toHaveTextContent(/^dealignai$/)
     expect(within(long).getByTestId('model-name').className).not.toMatch(/truncate/)
     // Screen readers get the whole id once (no title on the row); the visible name carries it as the tooltip.
-    expect(long).toHaveAccessibleName('dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE price unknown —')
+    expect(long).toHaveAccessibleName('dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE TEE price unknown —')
     expect(long).not.toHaveAttribute('title')
     expect(within(long).getByTestId('model-name').parentElement).toHaveAttribute('title', 'dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE')
     // Sorted by the shown name, then the org: same-named models from two orgs sit together.
@@ -121,12 +123,64 @@ describe('ModelSelect', () => {
 
   it('keeps the trigger to one line at a fixed height: the org gives way before the name, the whole id is the tooltip', () => {
     render(<ModelSelect value="zai-org/GLM-5.3" onChange={vi.fn()} models={MODELS} favoriteModels={[]} onFavoriteToggle={vi.fn()} aria-label="Model" />)
-    const trigger = screen.getByRole('button', { name: 'Model' })
+    const trigger = screen.getByRole('button', { name: 'Model: zai-org/GLM-5.3, Non-TEE' })
     expect(trigger).toHaveTextContent('zai-org/GLM-5.3')
     expect(trigger).toHaveClass('h-9', 'whitespace-nowrap')
     expect(within(trigger).getByTitle('zai-org/GLM-5.3')).toBeInTheDocument()
     expect(within(trigger).getByText('zai-org/')).toHaveClass('text-muted', 'truncate', 'shrink-[999]')
     expect(within(trigger).getByText('GLM-5.3')).toHaveClass('truncate')
+  })
+
+  it('says TEE or Non-TEE in every row and for the selected model', () => {
+    const models = [...MODELS, { id: 'new/Model', confidential_compute: true }]
+    const states = () => Object.fromEntries(screen.getAllByRole('option').map((row) => {
+      const label = within(row).getByTestId('tee-label')
+      return [within(row).getByTestId('model-id').textContent, [label.dataset.tee, label.textContent]]
+    }))
+    // A session without end-to-end encryption: the catalog's answer, and no claim about encryption.
+    open({ models })
+    expect(states()).toMatchObject({
+      'Qwen/Qwen3.6-27B-TEE': ['tee', 'TEE'],
+      'new/Model': ['tee', 'TEE'],
+      'zai-org/GLM-5.3': ['non-tee', 'Non-TEE'],
+    })
+    cleanup()
+    const user = vi.spyOn(auth, 'getUser').mockReturnValue({ id: 'u', e2e_inference: true } as ReturnType<typeof auth.getUser>)
+    open({ models })
+    expect(states()).toMatchObject({
+      'Qwen/Qwen3.6-27B-TEE': ['e2e', 'TEE, end-to-end encrypted'],
+      // The catalog says TEE, but this build doesn't name its chute.
+      'new/Model': ['unsupported', 'TEE · not supported'],
+      'zai-org/GLM-5.3': ['non-tee', 'Non-TEE'],
+    })
+    // The trigger comes first in the page: it shows the selected model.
+    expect(screen.getAllByTestId('tee-label')[0]).toHaveTextContent('TEE, end-to-end encrypted')
+    cleanup()
+    render(<ModelSelect value="zai-org/GLM-5.3" onChange={vi.fn()} models={models} favoriteModels={[]} onFavoriteToggle={vi.fn()} />)
+    expect(within(screen.getByRole('button', { name: /GLM-5.3/ })).getByTestId('tee-label')).toHaveTextContent(/^Non-TEE$/)
+    user.mockRestore()
+  })
+
+  it('names the selected model and its label for screen readers, and drops the label where another model runs', () => {
+    const show = (props: Partial<React.ComponentProps<typeof ModelSelect>> = {}) => {
+      cleanup()
+      render(<ModelSelect value="Qwen/Qwen3.6-27B-TEE" onChange={vi.fn()} models={MODELS} favoriteModels={[]} onFavoriteToggle={vi.fn()} aria-label="Model" {...props} />)
+      return screen.getByRole('button')
+    }
+    expect(show()).toHaveAccessibleName('Model: Qwen/Qwen3.6-27B-TEE, TEE')
+    const hidden = show({ showTee: false })
+    expect(hidden).toHaveAccessibleName('Model: Qwen/Qwen3.6-27B-TEE')
+    expect(within(hidden).queryByTestId('tee-label')).toBeNull()
+    expect(show({ value: '' })).toHaveAccessibleName('Model')
+    const user = vi.spyOn(auth, 'getUser').mockReturnValue({ id: 'u', e2e_inference: true } as ReturnType<typeof auth.getUser>)
+    expect(show()).toHaveAccessibleName('Model: Qwen/Qwen3.6-27B-TEE, TEE, end-to-end encrypted')
+    user.mockRestore()
+  })
+
+  it('believes the catalog when it says that a model is not a TEE model', () => {
+    // This build's list has it, but nothing is verified in this session.
+    expect(teeState({ id: 'Qwen/Qwen3.6-27B-TEE', confidential_compute: false })).toBe('non-tee')
+    expect(teeState({ id: 'Qwen/Qwen3.6-27B-TEE' })).toBe('tee')
   })
 
   it('splits a model id into its org and name', () => {

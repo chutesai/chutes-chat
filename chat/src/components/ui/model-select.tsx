@@ -1,20 +1,20 @@
 import * as React from 'react'
 import { createPortal } from 'react-dom'
-import { Brain, ChevronDown, Lock, Search, Star, X } from 'lucide-react'
+import { Brain, ChevronDown, Search, Star, X } from 'lucide-react'
 import type { ModelInfo } from '@/lib/types'
 import { getUtilizationClass, useModelUtilization } from '@/lib/hooks/useModelUtilization'
 import { useChutesBalanceStore } from '@/lib/stores/chutesBalanceStore'
 import { LOW_BALANCE_USD, compactPrice, formatBalance, formatUsd, priceLine } from '@/lib/chutes-pricing'
 import { cn, fieldClass } from '@/components/ui'
+import { TEE_WORDS, TeeLabel, teeState } from '@/components/ui/tee-label'
 import { safeTopUpUrl } from '@/lib/safe-urls'
-import { auth } from '@/lib/auth'
-import { e2eChuteFor } from '@/lib/e2e/models'
 
 /**
- * Model picker. Every model is billed to the user's Chutes balance, so each
- * row shows its price per 1M tokens and the dropdown header shows the live
- * balance. Favorites are saved by the caller (`onFavoriteToggle`); this
- * component calls no API besides the shared balance/utilization stores.
+ * Model picker. Every row, and the selected model, says TEE or Non-TEE.
+ * Every model is billed to the user's Chutes balance, so each row shows its
+ * price per 1M tokens and the dropdown header shows the live balance.
+ * Favorites are saved by the caller (`onFavoriteToggle`); this component
+ * calls no API besides the shared balance/utilization stores.
  */
 
 export interface ModelSelectProps {
@@ -29,6 +29,8 @@ export interface ModelSelectProps {
   searchable?: boolean
   searchPlaceholder?: string
   id?: string
+  /** Whether the button says TEE or Non-TEE for the selected model. The list always does. */
+  showTee?: boolean
   'aria-label'?: string
 }
 
@@ -73,6 +75,7 @@ export const ModelSelect = React.memo(function ModelSelect({
   searchable = true,
   searchPlaceholder = 'Search models…',
   id,
+  showTee = true,
   'aria-label': ariaLabel,
 }: ModelSelectProps) {
   const [isOpen, setIsOpen] = React.useState(false)
@@ -90,8 +93,6 @@ export const ModelSelect = React.memo(function ModelSelect({
   const isKeyboardNavRef = React.useRef(false)
 
   const balance = useChutesBalanceStore((s) => s.balance)
-  // E2E inference on: TEE models carry a lock, the others say they are not TEE.
-  const e2eOn = auth.getUser()?.e2e_inference === true
   const refreshBalance = useChutesBalanceStore((s) => s.refresh)
 
   const favoriteSet = React.useMemo(() => new Set(favoriteModels), [favoriteModels])
@@ -245,7 +246,8 @@ export const ModelSelect = React.memo(function ModelSelect({
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         aria-controls={isOpen ? listboxId : undefined}
-        aria-label={ariaLabel}
+        // The name includes what the button shows: an aria-label replaces its text for screen readers.
+        aria-label={ariaLabel && selectedModel ? `${ariaLabel}: ${selectedModel.id}${showTee ? `, ${TEE_WORDS[teeState(selectedModel)]}` : ''}` : ariaLabel}
         onClick={() => !disabled && setIsOpen(!isOpen)}
         onKeyDown={handleKeyDown}
         className={cn(
@@ -258,17 +260,21 @@ export const ModelSelect = React.memo(function ModelSelect({
           className,
         )}
       >
-        <span className={cn('flex min-w-0 flex-1 items-center gap-2', !selectedModel && 'text-muted')}>
+        {/* A narrow button (a phone's header) puts the TEE label under the name, so the name keeps the whole width. */}
+        <span className={cn('flex min-w-0 flex-1 items-center gap-2 @max-[15rem]:flex-col @max-[15rem]:items-start @max-[15rem]:gap-0 @max-[15rem]:leading-4', !selectedModel && 'text-muted')}>
           {selectedModel && favoriteSet.has(selectedModel.id) ? (
-            <Star className="h-3.5 w-3.5 shrink-0 fill-copper text-copper" aria-hidden="true" />
+            <Star className="h-3.5 w-3.5 shrink-0 fill-copper text-copper @max-[15rem]:hidden" aria-hidden="true" />
           ) : null}
           {selectedModel || value ? (
             <TriggerModelName id={selectedModel?.id || value} />
           ) : (
             <span className="truncate">{placeholder}</span>
           )}
+          {selectedModel && showTee ? (
+            <TeeLabel state={teeState(selectedModel)} className="@max-[15rem]:h-3.5 @max-[15rem]:border-0 @max-[15rem]:px-0 @max-[15rem]:text-[10px]" />
+          ) : null}
           {selectedModel?.supports_reasoning ? (
-            <span title="Reasoning"><Brain className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" /></span>
+            <span title="Reasoning" className="@max-[15rem]:hidden"><Brain className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" /></span>
           ) : null}
           {selectedModel && compactPrice(selectedModel) ? (
             <span className="hidden shrink-0 font-mono text-[11px] tabular-nums text-muted @min-[22rem]:inline" title={modelPriceTitle(selectedModel)}>
@@ -406,22 +412,7 @@ export const ModelSelect = React.memo(function ModelSelect({
                         {model.supports_reasoning ? (
                           <span title="Reasoning" className="mt-0.5"><Brain className="h-3.5 w-3.5 shrink-0 text-muted" strokeWidth={1.75} aria-hidden="true" /></span>
                         ) : null}
-                        {e2eOn ? (
-                          e2eChuteFor(model.id) ? (
-                            <span title="TEE · end-to-end encrypted" className="mt-0.5" data-testid="model-e2e">
-                              <Lock className="h-3.5 w-3.5 shrink-0 text-muted" strokeWidth={1.75} aria-hidden="true" />
-                              <span className="sr-only">End-to-end encrypted</span>
-                            </span>
-                          ) : model.confidential_compute ? (
-                            <span title="TEE model, not supported in this version of Chutes Chat" className="mt-0.5 shrink-0 font-mono text-[10px] uppercase tracking-[0.06em] text-muted" data-testid="model-tee-unsupported">
-                              TEE · unavailable
-                            </span>
-                          ) : (
-                            <span title="Not TEE · not end-to-end encrypted" className="mt-0.5 shrink-0 font-mono text-[10px] uppercase tracking-[0.06em] text-muted" data-testid="model-not-tee">
-                              Not TEE
-                            </span>
-                          )
-                        ) : null}
+                        <TeeLabel state={teeState(model)} className="mt-px" />
                       </span>
                       <span className="ml-auto flex shrink-0 items-center gap-2">
                         <span
@@ -479,7 +470,7 @@ export const ModelSelect = React.memo(function ModelSelect({
 function TriggerModelName({ id }: { id: string }) {
   const { org, name } = splitModelId(id)
   return (
-    <span className="flex min-w-0 items-baseline" title={id}>
+    <span className="flex min-w-0 max-w-full items-baseline" title={id}>
       {org ? <span className="min-w-0 shrink-[999] truncate text-muted">{org}/</span> : null}
       <span className="min-w-0 truncate">{name}</span>
     </span>

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { ImageModel } from '@/lib/api'
+import type { ImageModel, MediaModel } from '@/lib/api'
 import type {
   ChatUISettings,
   ContextTrimStrategy,
@@ -18,7 +18,7 @@ import { DEFAULT_CHAT_MODEL } from '@/lib/model-fallback'
  */
 
 export type ChatViewMode = 'list' | 'flow' | 'tree'
-export type ComposerMode = 'chat' | 'image'
+export type ComposerMode = 'chat' | 'image' | 'video'
 
 /** The composer's tool toggles, kept per chat. */
 export interface ChatTools {
@@ -80,6 +80,19 @@ export interface PreferencesState {
   imageModels: ImageModel[]
   imageModelsLoaded: boolean
   selectedImageModel: string | null
+  /**
+   * Media models (`/models/media`): video models for video
+   * mode, image models added to image mode. Empty until the catalog lists
+   * them, which hides video mode.
+   */
+  mediaModels: MediaModel[]
+  mediaModelsLoaded: boolean
+  selectedVideoModel: string | null
+  /** The video choices; null is the model's default. */
+  videoDuration: number | null
+  videoResolution: string | null
+  videoAspectRatio: string | null
+  videoSound: boolean
 
   // UI memory (persisted locally)
   viewMode: ChatViewMode
@@ -137,6 +150,13 @@ const initialState = {
   imageModels: [] as ImageModel[],
   imageModelsLoaded: false,
   selectedImageModel: null as string | null,
+  mediaModels: [] as MediaModel[],
+  mediaModelsLoaded: false,
+  selectedVideoModel: null as string | null,
+  videoDuration: null as number | null,
+  videoResolution: null as string | null,
+  videoAspectRatio: null as string | null,
+  videoSound: true,
 
   viewMode: 'list' as ChatViewMode,
   sidebarOpen: true,
@@ -161,7 +181,7 @@ function readPersisted(): Partial<typeof initialState> {
       if (parsed[key] !== undefined) result[key] = parsed[key]
     }
     if (result.viewMode !== 'list' && result.viewMode !== 'flow' && result.viewMode !== 'tree') delete result.viewMode
-    if (result.composerMode !== 'chat' && result.composerMode !== 'image') delete result.composerMode
+    if (result.composerMode !== 'chat' && result.composerMode !== 'image' && result.composerMode !== 'video') delete result.composerMode
     if ('sidebarOpen' in result && typeof result.sidebarOpen !== 'boolean') delete result.sidebarOpen
     // `${kind}:${id}` (image model ids are unique per kind only).
     if ('selectedImageModel' in result && !(typeof result.selectedImageModel === 'string' && /^(generate|edit):/.test(result.selectedImageModel))) {

@@ -29,6 +29,7 @@ import {
 import { withTestModeHeader } from './test-mode'
 import { e2eChuteFor } from './e2e/models'
 import { dropIncognitoFile, incognitoContextSettings, isIncognitoChatId, isIncognitoFileId } from './incognito'
+import { clearVideoJobs } from './pending-video-jobs'
 import type { SendHistoryEntry } from './send-history'
 import type { PinKdfParams } from './pin-kdf'
 import { sanitizeCitations, type E2ERecord, type SearchVmRecord } from './message-payload'
@@ -230,6 +231,7 @@ export async function signOut(): Promise<boolean> {
     ended = await endSiteSession()
   } finally {
     signOutIncomplete = !ended
+    clearVideoJobs()
     auth.clearAuth()
     requestClearSiteData()
   }
@@ -1153,7 +1155,7 @@ const GENERATION_ERROR_FALLBACKS: Record<GenerationErrorKind, string> = {
   context_too_long:
     'This chat is too long for the model. Lower Max Context Tokens or Max Response Tokens in AI settings, turn on summarization, or switch to a model with a larger context window.',
   bad_request: 'The model rejected the request.',
-  upstream_error: 'The model provider returned an error. Try again in a moment.',
+  upstream_error: 'The model returned an error. Try again in a moment.',
   chutes_billing_required:
     "This app can't bill your Chutes account right now. Sign out and sign in with Chutes again.",
   chutes_balance: 'Your Chutes balance is too low. Add funds on chutes.ai to keep chatting.',
@@ -2095,7 +2097,7 @@ export async function createFile(params: { size: number; purpose: FilePurpose; t
 }
 
 /** PUT the ciphertext to the upload target (backend blob route or presigned URL). */
-export async function uploadFileBlob(upload: FileTransfer, ciphertext: Uint8Array, signal?: AbortSignal): Promise<void> {
+export async function uploadFileBlob(upload: FileTransfer, ciphertext: Uint8Array | Blob, signal?: AbortSignal): Promise<void> {
   const headers: Record<string, string> = { 'Content-Type': 'application/octet-stream' }
   const response = await transferFetch(upload, {
     method: upload.method || 'PUT',
@@ -2189,6 +2191,12 @@ export interface ImageModel {
   /** Edit models: how many input images they take. */
   max_input_images?: number
   prompt_max_length?: number
+  /** Whether it runs in a TEE; null while the server can't tell. */
+  tee?: boolean | null
+  /** A media model (`/models/media`): it runs outside a TEE and its prompts are not end-to-end encrypted. */
+  media?: boolean
+  /** Media models: the catalog's price. */
+  media_pricing?: MediaPricing | null
 }
 
 export interface ImageModelCatalog {
@@ -2239,6 +2247,235 @@ export function clearImageModelCache(): void {
   imageModelCache = null
 }
 
+// ---------------------------------------------------------------------------
+// Media models (video, and images outside a TEE), as the server lists them:
+// an empty list hides Video mode and adds nothing to Image mode.
+// ---------------------------------------------------------------------------
+
+export const MEDIA_PRICE_UNITS = ['second', 'image', 'request']
+
+export interface MediaPricing {
+  /** One of `MEDIA_PRICE_UNITS`; `second` is a second of video. */
+  unit: string
+  usd: number
+  /** Price per unit at each resolution, when it differs. */
+  by_resolution?: Record<string, number>
+  /** The charge may turn out lower: this price is an upper bound. */
+  up_to?: boolean
+}
+
+export interface MediaModel {
+  id: string
+  name?: string
+  kind: 'video' | 'image'
+  durations?: number[] | null
+  default_duration?: number | null
+  resolutions?: string[] | null
+  default_resolution?: string | null
+  aspect_ratios?: string[] | null
+  default_aspect_ratio?: string | null
+  prompt_max_length?: number | null
+  /** Whether the video can have sound, and whether it can start from a picture. */
+  sound?: boolean
+  first_frame?: boolean
+  pricing?: MediaPricing | null
+}
+
+export interface MediaModelCatalog {
+  models: MediaModel[]
+  defaults: { video?: string | null; image?: string | null }
+}
+
+const strings = (value: unknown): string[] | null =>
+  Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : null
+
+function parseMediaModel(raw: Record<string, unknown>): MediaModel | null {
+  if (typeof raw.id !== 'string' || (raw.kind !== 'video' && raw.kind !== 'image')) return null
+  const pricing = raw.pricing && typeof raw.pricing === 'object' ? raw.pricing as Record<string, unknown> : null
+  // A price that can't be shown before the run: the model isn't offered.
+  if (pricing && !MEDIA_PRICE_UNITS.includes(String(pricing.unit))) return null
+  const byResolution = pricing?.by_resolution && typeof pricing.by_resolution === 'object'
+    ? Object.fromEntries(Object.entries(pricing.by_resolution as Record<string, unknown>).filter(([, v]) => typeof v === 'number' && Number.isFinite(v)))
+    : undefined
+  return {
+    id: raw.id,
+    name: typeof raw.name === 'string' ? raw.name : undefined,
+    kind: raw.kind,
+    durations: Array.isArray(raw.durations) ? raw.durations.filter((v): v is number => Number.isInteger(v)) : null,
+    default_duration: Number.isInteger(raw.default_duration) ? raw.default_duration as number : null,
+    resolutions: strings(raw.resolutions),
+    default_resolution: typeof raw.default_resolution === 'string' ? raw.default_resolution : null,
+    aspect_ratios: strings(raw.aspect_ratios),
+    default_aspect_ratio: typeof raw.default_aspect_ratio === 'string' ? raw.default_aspect_ratio : null,
+    prompt_max_length: Number.isInteger(raw.prompt_max_length) ? raw.prompt_max_length as number : null,
+    sound: raw.sound === true,
+    first_frame: raw.first_frame === true,
+    pricing: pricing && typeof pricing.unit === 'string' && typeof pricing.usd === 'number' && Number.isFinite(pricing.usd)
+      ? { unit: pricing.unit, usd: pricing.usd, ...(byResolution && Object.keys(byResolution).length ? { by_resolution: byResolution as Record<string, number> } : {}), ...(pricing.up_to === true ? { up_to: true } : {}) }
+      : null,
+  }
+}
+
+let mediaModelCache: { at: number; promise: Promise<MediaModelCatalog> } | null = null
+/** The media models of the last catalog read, by id: `generateImage` sends these through the media route. */
+const knownMediaModels = new Map<string, MediaModel>()
+
+/** `GET /models/media`. Cached 5 minutes like the image models; failures aren't. */
+export function getMediaModels(options: { force?: boolean } = {}): Promise<MediaModelCatalog> {
+  if (!options.force && mediaModelCache && Date.now() - mediaModelCache.at < IMAGE_MODEL_CACHE_TTL_MS) {
+    return mediaModelCache.promise
+  }
+  const promise = (async () => {
+    const response = await auth.authFetch(`${config.API_URL}/models/media`)
+    if (!response.ok) throw await toApiError(response, 'Failed to load the media models')
+    const data = await response.json()
+    const raw: unknown[] = Array.isArray(data?.models) ? data.models : []
+    const models = raw
+      .filter((m): m is Record<string, unknown> => !!m && typeof m === 'object')
+      .map(parseMediaModel)
+      .filter((m): m is MediaModel => m !== null)
+    const defaults = data?.defaults && typeof data.defaults === 'object' ? data.defaults : {}
+    knownMediaModels.clear()
+    for (const model of models) knownMediaModels.set(model.id, model)
+    return {
+      models,
+      defaults: {
+        video: typeof defaults.video === 'string' ? defaults.video : null,
+        image: typeof defaults.image === 'string' ? defaults.image : null,
+      },
+    }
+  })()
+  mediaModelCache = { at: Date.now(), promise }
+  promise.catch(() => {
+    if (mediaModelCache?.promise === promise) mediaModelCache = null
+  })
+  return promise
+}
+
+export function clearMediaModelCache(): void {
+  mediaModelCache = null
+  knownMediaModels.clear()
+}
+
+/** A media image model as an image-mode entry (generate only: these take no input image here). */
+export function mediaImageModel(model: MediaModel): ImageModel {
+  return {
+    id: model.id,
+    name: model.name ?? model.id,
+    kind: 'generate',
+    tee: false,
+    media: true,
+    media_pricing: model.pricing ?? null,
+    ...(model.prompt_max_length ? { prompt_max_length: model.prompt_max_length } : {}),
+  }
+}
+
+/** The media model `id` from the last catalog read; null when it isn't one. */
+export function findMediaModel(id: string): MediaModel | null {
+  return knownMediaModels.get(id) ?? null
+}
+
+export interface MediaGenerateParams {
+  model: string
+  prompt: string
+  duration?: number
+  resolution?: string
+  aspect_ratio?: string
+  sound?: boolean
+  /** A data: URL of the picture the video starts from. */
+  first_frame?: string
+  /** The request's idempotency key: the same id for a retry of the same request. */
+  request_id?: string
+}
+
+export type MediaJobStatus = 'pending' | 'submitted' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'expired'
+
+export interface MediaJob {
+  id: string
+  status: MediaJobStatus | string
+  done: boolean
+  error: { code: string; message: string } | null
+  /** What it cost, in USD: 0 when it was not charged, null until it is settled. */
+  charge?: number | null
+  artifacts: Array<{ index: number; content_type?: string | null; size_bytes?: number | null; kind?: string | null; available?: boolean; expires_at?: string | null }>
+  created_at?: string | null
+  started_at?: string | null
+  finished_at?: string | null
+}
+
+export type MediaGenerateResult =
+  | { job: { id: string; status: string; model: string; kind: string } }
+  | { image: { b64: string; mime: string; width?: number | null; height?: number | null; model: string } }
+
+/**
+ * `POST /media/generate`: a video starts a job (poll `getMediaJob`), an
+ * image comes back inline. The request id is the job request's
+ * idempotency key.
+ */
+export async function generateMedia(params: MediaGenerateParams, signal?: AbortSignal): Promise<MediaGenerateResult> {
+  const response = await auth.authFetch(`${config.API_URL}/media/generate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...params, request_id: params.request_id ?? newRunId() }),
+    signal,
+  })
+  if (!response.ok) throw await toApiError(response, 'Generation failed')
+  return response.json()
+}
+
+/** `GET /media/jobs/{id}`. */
+export async function getMediaJob(id: string, signal?: AbortSignal): Promise<MediaJob> {
+  const response = await auth.authFetch(`${config.API_URL}/media/jobs/${encodeURIComponent(id)}`, { signal })
+  if (!response.ok) throw await toApiError(response, 'Failed to read the job')
+  return response.json()
+}
+
+/** `POST /media/jobs/{id}/cancel`: true when the request was accepted, false when it was refused (409). An accepted request doesn't end the job. */
+export async function cancelMediaJob(id: string): Promise<boolean> {
+  const response = await auth.authFetch(`${config.API_URL}/media/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
+  if (response.status === 409) return false
+  if (!response.ok) throw await toApiError(response, 'Failed to cancel the job')
+  return true
+}
+
+/** Where the browser itself can download a job's result, straight to disk (the session's cookie authenticates it). */
+export function mediaArtifactUrl(id: string, index: number): string {
+  return `${config.API_URL}/media/jobs/${encodeURIComponent(id)}/artifacts/${index}`
+}
+
+/** A result that is larger than the caller takes; nothing of it was read. */
+export class ArtifactTooLargeError extends Error {
+  constructor(public readonly size: number) {
+    super('The result is larger than asked for.')
+    this.name = 'ArtifactTooLargeError'
+  }
+}
+
+/** `GET /media/jobs/{id}/artifacts/{index}`: the result's bytes and type, or an error for a file that was cut off (`size`: the job's own word). */
+export async function fetchMediaArtifact(id: string, index: number, signal?: AbortSignal, maxBytes = Infinity, size?: number | null): Promise<{ bytes: Uint8Array; mime: string }> {
+  if (size && size > maxBytes) throw new ArtifactTooLargeError(size)
+  const response = await auth.authFetch(mediaArtifactUrl(id, index), { signal })
+  if (!response.ok) throw await toApiError(response, 'Failed to download the result')
+  if (Number(response.headers.get('content-length') ?? 0) > maxBytes) {
+    void response.body?.cancel().catch(() => {})
+    throw new ArtifactTooLargeError(Number(response.headers.get('content-length')))
+  }
+  const mime = (response.headers.get('content-type') || 'application/octet-stream').split(';')[0].trim().toLowerCase()
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  // The edge states the length, and a file that was cut off fails before this; an encoded answer has no usable length.
+  const stated = response.headers.get('content-length')
+  const cutOff = stated && !response.headers.get('content-encoding') && bytes.length !== Number(stated)
+  if (cutOff || (size && bytes.length !== size)) throw new Error('The download was cut off.')
+  return { bytes, mime }
+}
+
+/** `GET /files/usage`: how much of the account's file storage is taken, in bytes. */
+export async function getFileUsage(): Promise<{ used: number; limit: number }> {
+  const response = await auth.authFetch(`${config.API_URL}/files/usage`)
+  if (!response.ok) throw await toApiError(response, 'Failed to read the file storage')
+  return response.json()
+}
+
 export interface GeneratedImageResult {
   b64: string
   mime: string
@@ -2263,6 +2500,14 @@ export async function generateImage(params: {
   size?: string
   signal?: AbortSignal
 }): Promise<GeneratedImageResult> {
+  // A media model never runs end-to-end encrypted: it goes through the chat API's media route.
+  const media = findMediaModel(params.model)
+  if (media?.kind === 'image') {
+    const result = await generateMedia({ model: media.id, prompt: params.prompt }, params.signal)
+    if (!('image' in result)) throw new ApiError('The image model returned no image. Try again.', 502)
+    const { b64, mime, model, width, height } = result.image
+    return { b64, mime, model, ...(width ? { width } : {}), ...(height ? { height } : {}) }
+  }
   if (e2eInferenceOn()) {
     const { generateImageModeE2E } = await import('./e2e/send')
     return generateImageModeE2E(params)

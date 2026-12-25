@@ -287,7 +287,7 @@ test('image mode generates through an end-to-end encrypted image chute', async (
     await page.getByRole('group', { name: 'Composer mode' }).getByRole('button', { name: 'Image' }).click()
     const picker = page.getByRole('combobox', { name: 'Image model' })
     await expect(picker).toBeEnabled({ timeout: 20_000 })
-    await picker.selectOption({ label: 'Z-Image Turbo' }).catch(async () => picker.selectOption({ index: 0 }))
+    await picker.selectOption({ label: 'Z-Image Turbo · TEE' }).catch(async () => picker.selectOption({ index: 0 }))
     const prompt = `a quiet harbour ${uniqueSuffix()}`
     const stored = waitForAssistantStore(page)
     await send(page, prompt)
@@ -300,6 +300,45 @@ test('image mode generates through an end-to-end encrypted image chute', async (
     expect(call.headers()['x-e2e-path']).toBe('/generate')
     expect(call.headers()['x-e2e-stream']).toBe('false')
     expect(bodiesContain(requests, prompt)).toEqual([])
+  } finally {
+    await close()
+  }
+})
+
+test('image and video mode promise only what the model picked there does', async ({ browser }, testInfo) => {
+  const { page, close } = await cohortPage(browser, testInfo)
+  try {
+    const media = (kind: 'image' | 'video') => ({ id: `example/${kind}-model`, name: `Example ${kind}`, kind, pricing: null })
+    await page.route('**/api/chat/models/media', (route) => route.fulfill({ json: { models: [media('video'), media('image')], defaults: {} } }))
+    await page.reload()
+    await pickModel(page, 'Model', STUB_MODEL)
+    const main = page.getByTestId('chat-main')
+    const header = main.locator('header')
+    const mode = (name: string) => page.getByRole('group', { name: 'Composer mode' }).getByRole('button', { name }).click()
+    await expect(page.getByTestId('chat-eyebrow')).toHaveText('Chutes Chat · end-to-end encrypted')
+    await expect(header.getByTestId('tee-label')).toHaveText('TEE, end-to-end encrypted')
+
+    // The chat model's encryption says nothing about a video model.
+    await mode('Video')
+    await expect(page.getByTestId('chat-eyebrow')).toHaveText('Chutes Chat · encrypted storage')
+    await expect(main).toContainText('This model is not end-to-end encrypted: its servers can read what you send.')
+    await expect(main).not.toContainText(/verified TEE instance/)
+    await expect(header.getByTestId('tee-label')).toHaveCount(0)
+    await expect(header.getByRole('button', { name: /^Model: / })).not.toHaveAccessibleName(/TEE,|Non-TEE/)
+
+    await mode('Image')
+    const picker = page.getByRole('combobox', { name: 'Image model' })
+    await expect(picker).toBeEnabled({ timeout: 20_000 })
+    await picker.selectOption({ label: 'Example image · Non-TEE' })
+    await expect(page.getByTestId('chat-eyebrow')).toHaveText('Chutes Chat · encrypted storage')
+    await expect(main).not.toContainText(/verified TEE instance/)
+    // An image model that does run end-to-end encrypted may say so.
+    await picker.selectOption({ label: 'Z-Image Turbo · TEE' })
+    await expect(page.getByTestId('chat-eyebrow')).toHaveText('Chutes Chat · end-to-end encrypted')
+    await expect(header.getByTestId('tee-label')).toHaveCount(0)
+
+    await mode('Chat')
+    await expect(header.getByTestId('tee-label')).toHaveText('TEE, end-to-end encrypted')
   } finally {
     await close()
   }
