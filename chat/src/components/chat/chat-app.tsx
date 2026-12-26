@@ -26,7 +26,8 @@ import { applyThemeMode } from '@/lib/theme'
 import type { EncryptionCredentials } from '@/lib/utils/encryptionHelper'
 import { webSearchAvailable } from '@/lib/encryption-bootstrap'
 import { useEncryption } from '../encryption-provider'
-import { chatsWithVideos, SIGN_OUT_WARNING } from '@/lib/pending-video-jobs'
+import { checkUnwatchedJobs } from '@/lib/media-jobs'
+import { chatsWithVideos, SIGN_OUT_WARNING, videoHints } from '@/lib/pending-video-jobs'
 import { useMediaJobStore } from '@/lib/stores/mediaJobStore'
 import { useDialogs } from '../dialogs'
 import { cn } from '../ui'
@@ -84,8 +85,26 @@ export function ChatApp() {
   const dialogs = useDialogs()
   const creds = React.useMemo<EncryptionCredentials | null>(() => (user ? { userId: user.id } : null), [user])
   const videoJobs = useMediaJobStore((s) => s.jobs)
-  // The chats with a video to come, looked up again when a job starts or ends.
-  const videoChats = React.useMemo(() => (user ? chatsWithVideos(user.id, true) : new Set<string>()), [user, videoJobs])
+  // The chats with a video to come, looked up again when a job starts or ends, and after every check: another tab may have
+  // stored or forgotten one meanwhile, and a file expires.
+  const [videoChecks, setVideoChecks] = React.useState(0)
+  const videoChats = React.useMemo(() => (user ? videoHints(user.id, new Set(Object.values(videoJobs).map((job) => job.requestId))) : undefined), [user, videoJobs, videoChecks])
+  React.useEffect(() => {
+    if (!user) return
+    let gone = false
+    const check = async () => {
+      if (document.visibilityState === 'hidden') return
+      const live = new Set(Object.values(useMediaJobStore.getState().jobs).map((job) => job.requestId))
+      await checkUnwatchedJobs(user.id, live)
+      if (!gone) setVideoChecks((count) => count + 1)
+    }
+    void check()
+    const timer = setInterval(() => void check(), 60_000)
+    return () => {
+      gone = true
+      clearInterval(timer)
+    }
+  }, [user])
   // Signing out forgets the video jobs kept in this browser.
   const leave = async () => {
     if (user && chatsWithVideos(user.id).size > 0 && !await dialogs.showConfirm(SIGN_OUT_WARNING, { title: 'Sign out', confirmText: 'Sign out', type: 'warning' })) return

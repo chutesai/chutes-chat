@@ -1485,7 +1485,8 @@ function _describeImageError(err: unknown): string {
   return 'Generation failed.'
 }
 
-const _megabytes = (size: number) => Math.round(size / (1024 * 1024))
+/** Rounded up: a video just above a limit never reads like the limit itself. */
+const _megabytes = (size: number) => Math.ceil(size / (1024 * 1024))
 
 /** "This video has 300 MB, more than the 200 MB a chat stores. Download it until Jan 2, 3:04 AM." */
 function _tooLargeMessage(size: number, expiresAt: string | null | undefined): string {
@@ -1947,7 +1948,7 @@ function _wentOn(entry: PendingVideoJob): boolean {
   return replies.length > 0 || Boolean(node?.message.has_children)
 }
 
-/** Follow a job the user stopped waiting for, without holding the composer, until it has ended. */
+/** Follow a job the user stopped waiting for, or that has ended without a video, without holding the composer, until it says how it ended. */
 async function _followStopped(entry: PendingVideoJob, userId: string): Promise<void> {
   if (!entry.jobId) return
   const release = await holdVideoJob(entry.requestId)
@@ -1956,14 +1957,17 @@ async function _followStopped(entry: PendingVideoJob, userId: string): Promise<v
   const controller = new AbortController()
   useMediaJobStore.getState().start({
     runId, requestId: entry.requestId, chatId: entry.chatId, model: entry.model, jobId: entry.jobId, phase: 'queued', startedAt: entry.startedAt, controller, stopping: true,
+    ...(entry.ended ? { ended: true } : {}),
   })
   const open = () => useMessageGraphStore.getState().chatId === entry.chatId
   let ready = false
   try {
-    videoArtifact(await followVideoJob(entry.jobId, {
+    const file = videoArtifact(await followVideoJob(entry.jobId, {
       signal: controller.signal,
+      ...(entry.ended ? { firstPollMs: 0 } : {}),
       onUpdate: ({ phase }) => useMediaJobStore.getState().update(runId, { phase }),
     }))
+    if (file.expires_at) updateVideoJob(userId, entry.requestId, { expiresAt: file.expires_at })
     ready = true
   } catch (err) {
     if ((err as { name?: string })?.name === 'AbortError') return
@@ -2026,7 +2030,7 @@ export async function resumeVideoJobs(chatId: string): Promise<void> {
       _offerVideo(entry, `The video couldn’t be saved here. Download it ${downloadUntil(entry.expiresAt) || `within ${RESULT_HOURS} hours of its making`}, or try again.`, {
         action: 'Try again', download: { url: api.mediaArtifactUrl(entry.jobId, 0), name: 'video.mp4' },
       })
-    } else if (entry.stopping) {
+    } else if (entry.stopping || entry.ended) {
       void _followStopped(entry, userId)
     } else if (_wentOn(entry)) {
       _offerVideo(entry, entry.file ? VIDEO_READY : 'A video you asked for here may be ready.', { action: 'Show video', info: true })

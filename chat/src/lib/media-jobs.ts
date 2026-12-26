@@ -12,6 +12,7 @@
 
 import * as api from './api'
 import { formatUsd } from './media-pricing'
+import { RESULT_HOURS, unwatchedVideoJobs, updateVideoJob } from './pending-video-jobs'
 
 export const POLL_INTERVAL_MS = 5_000
 export const FIRST_POLL_MS = 3_000
@@ -146,6 +147,24 @@ export async function followVideoJob(jobId: string, options: {
     if (Date.now() > deadline) {
       throw new MediaJobError('The video is still being made. Try again to keep waiting for it.', jobId)
     }
+  }
+}
+
+/**
+ * After a reload nobody follows the jobs of the chats that aren't open. Look once how each stands, so that the list of
+ * chats promises no video that will never come.
+ */
+export async function checkUnwatchedJobs(userId: string, live: ReadonlySet<string>): Promise<void> {
+  for (const entry of unwatchedVideoJobs(userId, live)) {
+    let job: api.MediaJob
+    try {
+      job = await api.getMediaJob(entry.jobId!)
+    } catch {
+      continue // Says nothing about the job.
+    }
+    const file = job.status === 'succeeded' ? job.artifacts.find((artifact) => artifact.available !== false) : undefined
+    if (file) updateVideoJob(userId, entry.requestId, { expiresAt: file.expires_at ?? new Date(entry.startedAt + RESULT_HOURS * 60 * 60_000).toISOString() })
+    else if (job.status === 'succeeded' || ENDED_WITHOUT_VIDEO.includes(job.status)) updateVideoJob(userId, entry.requestId, { ended: true })
   }
 }
 

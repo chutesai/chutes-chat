@@ -24,7 +24,7 @@ export interface ChatSidebarProps {
   /** The sun/moon toggle picked a theme (saved with the Appearance settings). */
   onThemeChange?: (mode: ThemeMode) => void
   /** Chats with a video that is still being made or waits to be saved. */
-  videoChats?: ReadonlySet<string>
+  videoChats?: ReadonlyMap<string, 'ready' | 'coming'>
 }
 
 type Group = { label: string; chats: Chat[] }
@@ -61,7 +61,7 @@ function ChatRow({ chat, active, video, onOpen, onRename, onDuplicate, onDelete 
   chat: Chat
   active: boolean
   /** A video of this chat is being made, or waits to be saved in it. */
-  video: boolean
+  video?: 'ready' | 'coming'
   onOpen: () => void
   onRename: () => void
   onDuplicate: () => void
@@ -81,7 +81,7 @@ function ChatRow({ chat, active, video, onOpen, onRename, onDuplicate, onDelete 
         )}
       >
         <span className={cn('truncate text-sm', active && 'font-medium')}>{chatDisplayTitle(chat)}</span>
-        {video ? <span className="mt-0.5 truncate text-xs text-copper" data-testid="chat-video">Video to come</span>
+        {video ? <span className="mt-0.5 truncate text-xs text-copper" data-testid="chat-video">{video === 'ready' ? 'Video ready' : 'Video to come'}</span>
           : preview ? <span className="mt-0.5 truncate text-xs text-muted">{preview}</span> : null}
       </button>
       <div className="absolute right-1 top-2">
@@ -195,7 +195,7 @@ export function ChatSidebar({
                   key={chat.id}
                   chat={chat}
                   active={chat.id === activeChatId}
-                  video={Boolean(videoChats?.has(chat.id))}
+                  video={videoChats?.get(chat.id)}
                   onOpen={() => onOpenChat(chat.id)}
                   onRename={() => onRenameChat(chat.id)}
                   onDuplicate={() => onDuplicateChat(chat.id)}

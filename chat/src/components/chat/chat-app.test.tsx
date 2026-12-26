@@ -55,6 +55,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
     updateChatTitle: vi.fn(async () => ({ id: 'x' })),
     clearModelCache: vi.fn(),
     getImageModels: vi.fn(async () => ({ models: [], defaults: { generate: null, edit: null } })),
+    getMediaJob: vi.fn(),
   }
 })
 
@@ -65,6 +66,7 @@ import { DialogProvider } from '../dialogs'
 import { ChatApp } from './chat-app'
 import { usePreferencesStore } from '@/lib/stores/preferencesStore'
 import { captureRequestedModel } from '@/lib/requested-model'
+import { clearVideoJobs, keepVideoJob } from '@/lib/pending-video-jobs'
 
 const PLAINTEXT: Record<string, string> = {
   'title-ct': 'Rust lifetimes',
@@ -129,6 +131,33 @@ afterEach(() => {
 function renderApp() {
   return render(<DialogProvider><ChatApp /></DialogProvider>)
 }
+
+describe('the videos in the list of chats', () => {
+  afterEach(() => clearVideoJobs())
+
+  it('are looked up again after every check, for what another tab found out or a file that expired', async () => {
+    const every = vi.spyOn(globalThis, 'setInterval')
+    const job = { requestId: 'r1', jobId: 'j1', chatId: 'chat-1', parentId: 'u1', model: 'example/video-model', video: {}, startedAt: Date.now() }
+    keepVideoJob(USER.id, job)
+    vi.mocked(api.getMediaJob).mockResolvedValue({ id: 'j1', status: 'running', done: false, error: null, artifacts: [] } as unknown as api.MediaJob)
+    renderApp()
+    expect((await screen.findByTestId('chat-video')).textContent).toBe('Video to come')
+    const minute = () => every.mock.calls.filter(([, ms]) => ms === 60_000).forEach(([run]) => (run as () => void)())
+    // Another tab read that the job failed and forgot it: here there is nothing left to read.
+    localStorage.clear()
+    await act(async () => minute())
+    expect(screen.queryByTestId('chat-video')).toBeNull()
+    expect(api.getMediaJob).toHaveBeenCalledTimes(1)
+    // Another tab keeps a finished one, until its file expires.
+    const until = Date.now() + 3600_000
+    keepVideoJob(USER.id, { ...job, expiresAt: new Date(until).toISOString() })
+    await act(async () => minute())
+    expect(screen.getByTestId('chat-video').textContent).toBe('Video ready')
+    vi.spyOn(Date, 'now').mockReturnValue(until + 1)
+    await act(async () => minute())
+    expect(screen.queryByTestId('chat-video')).toBeNull()
+  })
+})
 
 describe('ChatApp', () => {
   it('lists chats with titles and previews decrypted in the browser', async () => {

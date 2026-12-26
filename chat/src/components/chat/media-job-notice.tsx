@@ -30,7 +30,7 @@ export function MediaJobNotice({ chatId, modelName }: {
   modelName: (id: string) => string
 }) {
   const all = useMediaJobStore((s) => s.jobs)
-  const jobs = Object.values(all).filter((job) => job.chatId === chatId)
+  const jobs = Object.values(all).filter((job) => job.chatId === chatId && !job.ended)
   const [now, setNow] = React.useState(() => Date.now())
   const [closed, setClosed] = React.useState<string | null>(null)
   const running = jobs.length > 0

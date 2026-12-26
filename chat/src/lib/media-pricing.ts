@@ -31,7 +31,7 @@ export function describeMediaPrice(
 /** The trust line for a media model (`/models/media`): these never run in a TEE. */
 export const MEDIA_TRUST_NOTE = 'Non-TEE. Not end-to-end encrypted.'
 
-/** A generous bound for the bytes of one second of video: fine detail in motion takes several times what a calm scene does. */
+/** A generous bound for the bytes of one second of video: fine detail in motion can take more than twice what a calm scene does. */
 const BYTES_PER_SECOND: Record<string, number> = { '480p': 2_200_000, '720p': 4_900_000, '1080p': 11_000_000 }
 /** How large a video of this length may become. */
 export const videoBytes = (choice: { duration?: number; resolution?: string }): number =>

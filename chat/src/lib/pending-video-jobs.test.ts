@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { signOut } from './api'
-import { chatsWithVideos, clearVideoJobs, forgetVideoJob, holdVideoJob, keepVideoJob, pendingVideoJobs, updateVideoJob, type PendingVideoJob } from './pending-video-jobs'
+import { chatsWithVideos, clearVideoJobs, forgetVideoJob, holdVideoJob, keepVideoJob, pendingVideoJobs, updateVideoJob, videoHints, type PendingVideoJob } from './pending-video-jobs'
 
 const entry = (patch: Partial<PendingVideoJob> = {}): PendingVideoJob => ({
   requestId: 'r1', chatId: 'c1', parentId: 'u1', model: 'example/video-model', video: { duration: 5, resolution: '720p' }, startedAt: Date.now(), ...patch,
@@ -32,6 +32,27 @@ describe('pending video jobs', () => {
     keepVideoJob('user-1', entry({ requestId: 'r2', chatId: 'c2', startedAt: Date.now() - 25 * 60 * 60_000 }))
     expect([...chatsWithVideos('user-1')]).toEqual(['c1'])
     expect(chatsWithVideos('user-2').size).toBe(0)
+  })
+
+  it('tells a video that waits for a click from one that comes by itself', () => {
+    const until = new Date(Date.now() + 60_000).toISOString()
+    const hint = (patch: Partial<PendingVideoJob>, live: string[] = []) => {
+      clearVideoJobs()
+      keepVideoJob('user-1', entry(patch))
+      return videoHints('user-1', new Set(live)).get('c1')
+    }
+    expect(hint({ jobId: 'j' })).toBe('coming')
+    expect(hint({ jobId: 'j', saving: true, expiresAt: until }, ['r1'])).toBe('coming')
+    expect(hint({ jobId: 'j', saving: true, expiresAt: until })).toBe('ready')
+    expect(hint({ jobId: 'j', tooLarge: 1 })).toBe('ready')
+    // It can't be had any more.
+    expect(hint({ jobId: 'j', expiresAt: new Date(Date.now() - 1).toISOString() })).toBeUndefined()
+    expect(chatsWithVideos('user-1').size).toBe(0)
+    // A chat with one of each says that one is ready.
+    keepVideoJob('user-1', entry({ requestId: 'r2', jobId: 'k', tooLarge: 1 }))
+    keepVideoJob('user-1', entry({ requestId: 'r3', jobId: 'l' }))
+    expect(videoHints('user-1', new Set())).toEqual(new Map([['c1', 'ready']]))
+    expect(videoHints('user-2', new Set()).size).toBe(0)
   })
 
   it('writes nothing of an incognito chat to this browser’s storage', () => {

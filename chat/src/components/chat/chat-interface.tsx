@@ -684,7 +684,7 @@ export function ChatInterface({
                       : `A finished video is charged to your Chutes balance. Your chat stores it encrypted; the servers also keep it for download for ${RESULT_HOURS} hours.`}
                     {videoBytes(videoSelection) > MAX_VIDEO_BYTES ? (
                       <span className="block" data-testid="size-note">
-                        A video this long can be larger than the {MAX_VIDEO_BYTES / (1024 * 1024)} MB a chat stores. You then get it as a download.
+                        A video this long can be larger than the {MAX_VIDEO_BYTES / (1024 * 1024)} MB {incognito ? 'Chat can take' : 'a chat stores'}. You then get it as a download.
                       </span>
                     ) : null}
                     {!incognito && mayNotFit(fileUsage, videoSelection) ? (

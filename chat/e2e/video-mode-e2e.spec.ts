@@ -252,6 +252,7 @@ test('a video made while another chat was open is in its chat, and one after whi
   state.status = 'succeeded'
   await expect(page.getByTestId('media-note')).toContainText('The video you asked for here is ready.', { timeout: 30_000 })
   await expect(getMessageList(page)).toContainText('and something else')
+  await expect(page.getByTestId('chat-video')).toHaveText('Video ready')
   await shot(page, 'video-waits')
   const shown = waitForAssistantStore(page, 60_000)
   await page.getByTestId('media-note').getByRole('button', { name: 'Show video' }).click()
@@ -300,7 +301,7 @@ test('signing out asks first while a video is being made', async ({ page }) => {
   await expect(page.getByTestId('video-job-phase')).toHaveText('Generating', { timeout: 15_000 })
   await page.getByRole('button', { name: 'Sign out' }).click()
   const dialog = page.getByTestId('app-dialog')
-  await expect(dialog).toContainText('If you sign out, it is not saved in Chat, and it may still be charged.')
+  await expect(dialog).toContainText('If you sign out, Chat loses track of it, and it may still be charged.')
   await shot(page, 'video-sign-out')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(status(page)).toBeVisible()
@@ -368,7 +369,7 @@ test('a video larger than a chat stores is offered as a download at once, and ag
   const note = page.getByTestId('media-note')
   await expect(note).toContainText(/This video has 320 MB, more than the 200 MB a chat stores\. Download it until /, { timeout: 30_000 })
   await expect(note.getByRole('button', { name: /Retry|Try again/ })).toHaveCount(0)
-  await expect(page.getByTestId('chat-video')).toHaveCount(0)
+  await expect(page.getByTestId('chat-video')).toHaveText('Video ready')
   await shot(page, 'video-too-large')
   const download = page.waitForEvent('download')
   await note.getByTestId('media-download').click()
@@ -378,6 +379,48 @@ test('a video larger than a chat stores is offered as a download at once, and ag
   await expect(note).toContainText('This video has 320 MB')
   expect(reads).toBe(1)
   expect(new URL(page.url()).search).toContain(chat.id)
+})
+
+test('after a reload the list of chats promises no video that failed, and its chat says what happened', async ({ page }) => {
+  test.setTimeout(120_000)
+  const { state, chat } = await videoChat(page)
+  const other = await createChat(page, await requireMediaRoutes(page))
+  await send(page, `a tram ${uniqueSuffix()}`)
+  await expect(page.getByTestId('video-job-phase')).toHaveText('Generating', { timeout: 15_000 })
+  await openChatById(page, other.id)
+  await expect(page.getByTestId('chat-video')).toHaveText('Video to come')
+  // Still being made: a reload changes nothing.
+  await page.reload()
+  await waitForChatReady(page)
+  await expect(page.getByTestId('chat-video')).toHaveText('Video to come')
+  state.status = 'failed'
+  await page.reload()
+  await waitForChatReady(page)
+  await expect(page.getByTestId('chat-video')).toHaveCount(0)
+  await openChatById(page, chat.id)
+  await expect(page.getByTestId('media-note').or(page.getByTestId('image-generation-error'))).toContainText('This video couldn’t be made. You weren’t charged.', { timeout: 20_000 })
+  expect(state.generate).toHaveLength(1)
+})
+
+test('a second tab stops promising a video once the first one has found that it failed', async ({ page }) => {
+  test.setTimeout(120_000)
+  const { state } = await videoChat(page)
+  const other = await createChat(page, await requireMediaRoutes(page))
+  await send(page, `a ferry ${uniqueSuffix()}`)
+  await expect(page.getByTestId('video-job-phase')).toHaveText('Generating', { timeout: 15_000 })
+  const second = await page.context().newPage()
+  await second.clock.install()
+  const theirs = await mockMedia(second)
+  await openChatById(second, other.id)
+  await expect(second.getByTestId('chat-video')).toHaveText('Video to come')
+  state.status = 'failed'
+  await expect(page.getByTestId('image-generation-error')).toContainText('This video couldn’t be made.', { timeout: 20_000 })
+  const read = theirs.polls
+  await second.clock.fastForward(61_000)
+  await expect(second.getByTestId('chat-video')).toHaveCount(0)
+  // The first tab has forgotten the job: there was nothing to read here.
+  expect(theirs.polls).toBe(read)
+  await second.close()
 })
 
 test('says in plain words why a video was refused or not made', async ({ page }) => {

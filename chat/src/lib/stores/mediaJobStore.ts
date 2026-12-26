@@ -18,6 +18,8 @@ export interface LiveMediaJob {
   /** The question before a stop is open. */
   asking?: boolean
   stopping?: boolean
+  /** It ended by itself without a video and is only read once more for how: nothing is shown until that is known. */
+  ended?: boolean
   /** This browser's storage is full or blocked: a reload loses sight of the job. */
   unkept?: boolean
   /** `Date.now()` when the request was sent. */

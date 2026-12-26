@@ -30,6 +30,8 @@ export interface PendingVideoJob {
   saving?: boolean
   /** Until when a finished video can be downloaded. */
   expiresAt?: string
+  /** It ended without a video. Its chat says so once it is opened. */
+  ended?: boolean
   /** Its encrypted file, once that is uploaded: only the chat's message is missing. */
   file?: { file_id: string; mime: string; size: number; charge?: number }
   /** Its size in bytes when that is more than a chat stores: it is offered as a download until it expires. */
@@ -96,16 +98,38 @@ export function pendingVideoJobs(userId: string, chatId: string): PendingVideoJo
   return [...inMemory.values(), ...read(userId)].filter((entry) => entry.chatId === chatId)
 }
 
-/**
- * The chats with a video that is still being made, or that waits to be saved while it can be downloaded. `toCome` leaves
- * out one that is too large to come into its chat.
- */
-export function chatsWithVideos(userId: string, toCome = false): Set<string> {
+/** The jobs whose video is still being made or can still be downloaded. */
+function openJobs(userId: string): PendingVideoJob[] {
   const oldest = Date.now() - (RESULT_HOURS + 1) * 60 * 60_000
-  return new Set([...inMemory.values(), ...read(userId)].filter((entry) => entry.startedAt > oldest && !(toCome && entry.tooLarge)).map((entry) => entry.chatId))
+  return [...inMemory.values(), ...read(userId)].filter((entry) => entry.startedAt > oldest && !entry.ended && !(entry.expiresAt && Date.parse(entry.expiresAt) < Date.now()))
 }
 
-export const SIGN_OUT_WARNING = 'A video is still being made or waits to be saved. If you sign out, it is not saved in Chat, and it may still be charged.'
+/** The chats with a video that is still being made, or that waits to be saved while it can be downloaded. */
+export function chatsWithVideos(userId: string): Set<string> {
+  return new Set(openJobs(userId).map((entry) => entry.chatId))
+}
+
+const isReady = (entry: PendingVideoJob) => Boolean(entry.expiresAt || entry.saving || entry.file || entry.tooLarge)
+
+/** The confirmed jobs that may still be running and that this page doesn't follow (`live`: the ones it does). */
+export function unwatchedVideoJobs(userId: string, live: ReadonlySet<string>): PendingVideoJob[] {
+  return openJobs(userId).filter((entry) => entry.jobId && !live.has(entry.requestId) && !isReady(entry))
+}
+
+/**
+ * What the list of chats says about them: `ready` when a video is finished and waits for a click in its chat, else
+ * `coming`. `live`: the requests that this page is following, whose video comes into its chat by itself.
+ */
+export function videoHints(userId: string, live: ReadonlySet<string>): Map<string, 'ready' | 'coming'> {
+  const hints = new Map<string, 'ready' | 'coming'>()
+  for (const entry of openJobs(userId)) {
+    const ready = !live.has(entry.requestId) && isReady(entry)
+    if (ready || !hints.has(entry.chatId)) hints.set(entry.chatId, ready ? 'ready' : 'coming')
+  }
+  return hints
+}
+
+export const SIGN_OUT_WARNING = 'A video is still being made, or waits to be saved or downloaded. If you sign out, Chat loses track of it, and it may still be charged.'
 
 /** Explicit sign-out: nothing of any account's jobs stays in this browser. */
 export function clearVideoJobs(): void {

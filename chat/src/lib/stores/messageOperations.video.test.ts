@@ -1,3 +1,5 @@
+import { createElement } from 'react'
+import { act, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -19,11 +21,12 @@ vi.mock('@/lib/api', async (importOriginal) => {
 vi.mock('@/lib/file-upload', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/file-upload')>()), uploadEncryptedFile: vi.fn() }))
 vi.mock('@/lib/media', () => ({ inspectImage: vi.fn(), imageDataUrlForModel: vi.fn() }))
 
+import { MediaJobNotice } from '@/components/chat/media-job-notice'
 import * as api from '@/lib/api'
 import { clearAttachmentContent, rememberAttachmentContent } from '@/lib/attachments'
 import { EncryptionService } from '@/lib/encryption'
 import { uploadEncryptedFile } from '@/lib/file-upload'
-import { chatsWithVideos, clearVideoJobs, keepVideoJob, pendingVideoJobs } from '@/lib/pending-video-jobs'
+import { chatsWithVideos, clearVideoJobs, keepVideoJob, pendingVideoJobs, videoHints } from '@/lib/pending-video-jobs'
 import type { Message } from '@/lib/types'
 import { useImageGenerationStore } from './imageGenerationStore'
 import { useMediaJobStore } from './mediaJobStore'
@@ -402,6 +405,7 @@ describe('stopping a video', () => {
     expect(replies()).toEqual([])
     expect(failure()).toMatchObject({ info: true, action: 'Show video', jobId: JOB })
     expect(kept()).toHaveLength(1)
+    expect(videoHints('user-1', new Set()).get(CHAT)).toBe('ready')
   })
 })
 
@@ -483,8 +487,8 @@ describe('a video that isn’t in its chat yet', () => {
     expect(failure()).not.toHaveProperty('action')
     expect(uploadEncryptedFile).not.toHaveBeenCalled()
     expect(kept()).toMatchObject([{ jobId: JOB, tooLarge: 320 * 1024 * 1024 }])
-    // Nothing comes into the chat any more, but signing out still loses sight of it.
-    expect(chatsWithVideos('user-1', true).size).toBe(0)
+    // The list of chats says so, and signing out would lose sight of it.
+    expect(videoHints('user-1', new Set()).get(CHAT)).toBe('ready')
     expect(chatsWithVideos('user-1').size).toBe(1)
     useImageGenerationStore.getState().reset()
     await resumeVideoJobs(CHAT)
@@ -495,6 +499,37 @@ describe('a video that isn’t in its chat yet', () => {
     await resumeVideoJobs(CHAT)
     expect(failure()).toBeNull()
     expect(kept()).toEqual([])
+  })
+
+  it('never names a size like the limit it is above', async () => {
+    setup()
+    views(view('succeeded'))
+    vi.mocked(api.fetchMediaArtifact).mockRejectedValue(new api.ArtifactTooLargeError(200 * 1024 * 1024 + 1))
+    const run = generateImageMessage({ prompt: 'x', model: MODEL, video })
+    await tick(20_000)
+    await run
+    expect(failure()?.message).toMatch(/^This video has 201 MB, more than the 200 MB a chat stores\./)
+  })
+
+  it('says how a failed one ended, and nothing about stopping meanwhile', async () => {
+    entry({ ended: true })
+    setup([prompt])
+    // The charge isn't settled yet: it takes a few looks.
+    views(view('failed', { charge: null }), view('failed', { charge: null }), view('failed'))
+    const resumed = resumeVideoJobs(CHAT)
+    await tick(100)
+    expect(Object.values(useMediaJobStore.getState().jobs)).toMatchObject([{ jobId: JOB, ended: true }])
+    const shown = render(createElement(MediaJobNotice, { chatId: CHAT, modelName: (id: string) => id }))
+    expect(shown.container.textContent).toBe('')
+    // A job the user stopped is shown.
+    act(() => useMediaJobStore.setState((s) => ({ jobs: Object.fromEntries(Object.entries(s.jobs).map(([id, job]) => [id, { ...job, ended: undefined }])) })))
+    expect(shown.container.textContent).toContain('Stopping the video with')
+    shown.unmount()
+    await tick(20_000)
+    await resumed
+    expect(failure()).toMatchObject({ info: true, message: 'This video couldn’t be made. You weren’t charged. If it happens again, change the description.' })
+    expect(kept()).toEqual([])
+    expect(useMediaJobStore.getState().jobs).toEqual({})
   })
 
   it('is not saved again by itself when the last attempt never finished', async () => {

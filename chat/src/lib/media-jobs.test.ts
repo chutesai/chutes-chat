@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { auth } from './auth'
 import { clearMediaModelCache, findMediaModel, generateImage, getMediaModels } from './api'
-import { followVideoJob, MediaJobError, runVideoJob, videoExpired, type VideoJobUpdate } from './media-jobs'
+import { checkUnwatchedJobs, followVideoJob, MediaJobError, runVideoJob, videoExpired, type VideoJobUpdate } from './media-jobs'
+import { chatsWithVideos, clearVideoJobs, keepVideoJob, pendingVideoJobs, videoHints } from './pending-video-jobs'
 import { MAX_VIDEO_BYTES } from './file-upload'
 import { describeMediaPrice, formatUsd, mayNotFit, MEDIA_TRUST_NOTE, videoBytes } from './media-pricing'
 
@@ -37,6 +38,41 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   clearMediaModelCache()
+})
+
+describe('checkUnwatchedJobs', () => {
+  afterEach(() => clearVideoJobs())
+  const none = new Set<string>()
+  const keep = (id: string, patch: object = {}) => keepVideoJob('u', { requestId: `r-${id}`, jobId: id, chatId: `c-${id}`, parentId: 'p', model: 'example/video-model', video: {}, startedAt: Date.now(), ...patch })
+
+  it('takes a failed video off the list, says that a finished one is ready, and leaves the rest', async () => {
+    const until = new Date(Date.now() + 3600_000).toISOString()
+    for (const id of ['failed', 'cancelled', 'expired', 'empty', 'done', 'undated', 'running', 'unread']) keep(id)
+    keep('followed')
+    keep('unconfirmed', { jobId: undefined })
+    const file = { index: 0, content_type: 'video/mp4', kind: 'video', available: true }
+    const calls = stubFetch((url) => {
+      const id = url.split('/').at(-1)!
+      if (id === 'unread') return json({ detail: 'x' }, 502)
+      if (id === 'done') return json(job('succeeded', { artifacts: [{ ...file, expires_at: until }] }))
+      if (id === 'undated') return json(job('succeeded', { artifacts: [file] }))
+      return json(job(id === 'empty' ? 'succeeded' : id))
+    })
+    expect(videoHints('u', none).get('c-failed')).toBe('coming')
+    await checkUnwatchedJobs('u', new Set(['r-followed']))
+    expect(Object.fromEntries(videoHints('u', none))).toEqual({
+      'c-done': 'ready', 'c-undated': 'ready', 'c-running': 'coming', 'c-unread': 'coming', 'c-followed': 'coming', 'c-unconfirmed': 'coming',
+    })
+    expect(calls.map((call) => call.url.split('/').at(-1))).not.toContain('followed')
+    expect(calls.every((call) => call.method === 'GET')).toBe(true)
+    // The chat can still say what became of it, and signing out needs no warning for it.
+    expect(pendingVideoJobs('u', 'c-failed')).toHaveLength(1)
+    expect(chatsWithVideos('u').has('c-failed')).toBe(false)
+    // What is known is not asked again.
+    calls.length = 0
+    await checkUnwatchedJobs('u', new Set(['r-followed']))
+    expect(calls.map((call) => call.url.split('/').at(-1)).sort()).toEqual(['running', 'unread'])
+  })
 })
 
 describe('runVideoJob', () => {
