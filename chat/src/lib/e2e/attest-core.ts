@@ -7,9 +7,9 @@
  * loaded from this origin and checked against its pinned sha256 before it is compiled.
  *
  * Inputs and where they come from:
- * - the instance's TEE evidence: our backend's shared cache (`GET /api/chat/e2e/evidence/{chute}`), fetched under a
- *   public bucket nonce the browser recomputes (bucket.ts), so the cache can withhold or delay evidence but not make
- *   a bad key pass;
+ * - the instance's TEE evidence: our backend's shared cache (`GET /api/chat/e2e/evidence/{chute}`), fetched once a day
+ *   under a public bucket nonce the browser recomputes (bucket.ts), so the cache can withhold or delay evidence but not
+ *   make a bad key pass;
  * - the TDX measurement list and the image digests: directly from api.chutes.ai (exact-path CSP entries), Chutes'
  *   published claims;
  * - Intel's collateral and NVIDIA's verdicts: through our relay (`/api/chat/e2e/pccs`, `/nras`), signed by Intel and
@@ -48,6 +48,8 @@ const IMAGE_DIGESTS_TTL_MS = 60_000
 const INTEL_ROOT_CA_DER = 'https://certificates.trustedservices.intel.com/IntelSGXRootCA.der'
 const MAX_EVIDENCE_BYTES = 4 * 1024 * 1024
 const EVIDENCE_RETRIES = 2
+/** A pass lasts this long at most. Then the same evidence is judged again, by Intel's, NVIDIA's and Chutes' answers of that time. */
+export const VERDICT_SECONDS = 900
 const ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/
 
 export const VERIFIER_NAME = `chutes-attest-web ${ATTEST_WEB_PIN.version} (${ATTEST_WEB_PIN.source})`
@@ -66,11 +68,16 @@ export interface AttestorOptions {
 interface Cached<T> { value: T; expires: number }
 
 interface EvidenceAnswer {
-  chuteId: string
   bucket: number
   fetchedAt: number
   /** The `evidence` object as served (Chutes' `/chutes/{id}/evidence` shape). */
   evidence: Record<string, unknown>
+}
+
+interface NoEvidence {
+  missing: string
+  /** When the cache says it may be in, else null. */
+  retryInMs: number | null
 }
 
 class Unavailable extends Error {}
@@ -192,28 +199,33 @@ export function createAttestor(options: AttestorOptions = {}) {
     return value
   }
 
-  const evidenceFor = async (origin: string, chuteId: string, instanceIds: string[]): Promise<EvidenceAnswer> => {
-    const query = instanceIds.map((id) => `instance_id=${encodeURIComponent(id)}`).join('&')
-    const url = `${origin}/api/chat/e2e/evidence/${encodeURIComponent(chuteId)}?${query}`
-    for (let attempt = 0; ; attempt += 1) {
+  const evidenceOf = async (origin: string, chuteId: string, instanceId: string): Promise<EvidenceAnswer | NoEvidence> => {
+    const url = `${origin}/api/chat/e2e/evidence/${encodeURIComponent(chuteId)}?instance_id=${encodeURIComponent(instanceId)}`
+    try {
       const response = await doFetch(url, { credentials: 'same-origin', cache: 'no-store' })
-      if (response.status === 503 && attempt < EVIDENCE_RETRIES) {
+      if (!response.ok) {
         const retryAfter = Number(response.headers.get('Retry-After'))
-        await sleep(Math.min(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 5000, 10_000))
-        continue
+        const wait = Math.min(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 5000, 10_000)
+        return { missing: `the evidence cache answered ${response.status}`, retryInMs: response.status === 503 ? wait : null }
       }
-      if (!response.ok) throw new Unavailable(`the evidence cache answered ${response.status}`)
-      const body = await readBounded(response, MAX_EVIDENCE_BYTES)
-      let value: unknown
-      try {
-        value = JSON.parse(new TextDecoder().decode(body))
-      } catch {
-        throw new Unavailable('the evidence answer is not JSON')
-      }
+      const value: unknown = JSON.parse(new TextDecoder().decode(await readBounded(response, MAX_EVIDENCE_BYTES)))
       if (!isObject(value) || value.chute_id !== chuteId || !Number.isSafeInteger(value.bucket) || typeof value.fetched_at !== 'number' || !isObject(value.evidence)) {
-        throw new Unavailable('the evidence answer is malformed')
+        return { missing: 'the evidence answer is malformed', retryInMs: null }
       }
-      return { chuteId, bucket: value.bucket as number, fetchedAt: (value.fetched_at as number) * 1000, evidence: value.evidence }
+      return { bucket: value.bucket as number, fetchedAt: value.fetched_at * 1000, evidence: value.evidence }
+    } catch (error) {
+      return { missing: `could not read the evidence: ${(error as Error)?.message ?? 'error'}`, retryInMs: null }
+    }
+  }
+
+  /** Each instance's evidence. Asked again only while none is in: one that is missing doesn't hold up the others. */
+  const evidenceFor = async (origin: string, chuteId: string, instanceIds: string[]): Promise<Array<EvidenceAnswer | NoEvidence>> => {
+    for (let attempt = 0; ; attempt += 1) {
+      const answers = await Promise.all(instanceIds.map((id) => evidenceOf(origin, chuteId, id)))
+      if (attempt >= EVIDENCE_RETRIES || answers.some((answer) => !('missing' in answer))) return answers
+      const waits = answers.flatMap((answer) => ('missing' in answer && answer.retryInMs !== null ? [answer.retryInMs] : []))
+      if (waits.length === 0) return answers
+      await sleep(Math.min(...waits))
     }
   }
 
@@ -221,13 +233,13 @@ export function createAttestor(options: AttestorOptions = {}) {
     instance: ListedInstance,
     chuteId: string,
     result: InstanceResult,
-    context: { bucket: number; fetchedAt: number; evidenceSha256: string | null; gpus: InstanceVerdict['gpus']; measurementListSha256: string; imageDigestsSha256: string | null },
+    context: { checkedAt: number; bucket: number; fetchedAt: number; evidenceSha256: string | null; gpus: InstanceVerdict['gpus']; measurementListSha256: string; imageDigestsSha256: string | null },
   ): InstanceVerdict => {
     const details = result.details
     const checks = details.checks
       ? Object.fromEntries(Object.entries(details.checks).map(([id, check]) => [id, { result: String(check.result), detail: check.detail }]))
       : null
-    const validUntil = result.verified && result.validUntil ? Math.min(result.validUntil.getTime(), bucketAcceptedUntil(context.bucket)) : null
+    const validUntil = result.verified && result.validUntil ? Math.min(result.validUntil.getTime(), context.checkedAt + VERDICT_SECONDS * 1000, bucketAcceptedUntil(context.bucket)) : null
     return {
       chuteId,
       instanceId: instance.instanceId,
@@ -239,7 +251,7 @@ export function createAttestor(options: AttestorOptions = {}) {
       code: result.code as VerdictCode,
       reason: result.reason,
       validUntil,
-      verifiedAt: details.verifiedAt ? details.verifiedAt.getTime() : now(),
+      verifiedAt: context.checkedAt,
       bucket: context.bucket,
       evidenceFetchedAt: context.fetchedAt,
       evidenceSha256: context.evidenceSha256,
@@ -272,11 +284,11 @@ export function createAttestor(options: AttestorOptions = {}) {
     }
     if (listed.length === 0) return instances.map((instance) => out.get(instance.instanceId)!)
 
-    let answer: EvidenceAnswer
+    let answers: Array<EvidenceAnswer | NoEvidence>
     let list: MeasurementList
     let digests: ImageDigests | null = null
     try {
-      ;[answer, list] = await Promise.all([evidenceFor(origin, chuteId, listed.map((i) => i.instanceId)), measurementList(), ensureDcap()]).then(
+      ;[answers, list] = await Promise.all([evidenceFor(origin, chuteId, listed.map((i) => i.instanceId)), measurementList(), ensureDcap()]).then(
         ([evidence, measured]) => [evidence, measured] as const,
       )
       digests = await digestList().catch(() => null)
@@ -285,15 +297,6 @@ export function createAttestor(options: AttestorOptions = {}) {
       for (const instance of listed) out.set(instance.instanceId, refusal(instance, chuteId, 'unavailable', reason, at))
       return instances.map((instance) => out.get(instance.instanceId)!)
     }
-
-    if (!bucketAccepted(answer.bucket, now())) {
-      for (const instance of listed) out.set(instance.instanceId, refusal(instance, chuteId, 'unavailable', `the evidence's bucket ${answer.bucket} is outside the accepted window`, at))
-      return instances.map((instance) => out.get(instance.instanceId)!)
-    }
-    // Never the cache's nonce: the browser's own, for the bucket the evidence names.
-    const nonce = await bucketNonce(chuteId, answer.bucket)
-    const evidenceBytes = utf8(JSON.stringify(answer.evidence))
-    const entries = Array.isArray(answer.evidence.evidence) ? (answer.evidence.evidence as unknown[]) : []
 
     const fetcher: Fetcher = async (url, init) => {
       const headers: Record<string, string> = { ...(init.headers ?? {}) }
@@ -310,15 +313,28 @@ export function createAttestor(options: AttestorOptions = {}) {
 
     const testVerifier = import.meta.env.PUBLIC_CHAT_E2E_TEST_ATTEST === '1' ? await import('./test-attest') : null
 
-    await Promise.all(listed.map(async (instance) => {
+    await Promise.all(listed.map(async (instance, index) => {
+      const answer = answers[index]!
+      if ('missing' in answer) {
+        out.set(instance.instanceId, refusal(instance, chuteId, 'unavailable', answer.missing, at))
+        return
+      }
+      if (!bucketAccepted(answer.bucket, now())) {
+        out.set(instance.instanceId, refusal(instance, chuteId, 'unavailable', `the evidence's bucket ${answer.bucket} is outside the accepted window`, at))
+        return
+      }
+      // Never the cache's nonce: the browser's own, for the bucket the evidence names.
+      const nonce = await bucketNonce(chuteId, answer.bucket)
+      const entries = Array.isArray(answer.evidence.evidence) ? (answer.evidence.evidence as unknown[]) : []
       const rawEntry = entries.find((entry) => isObject(entry) && entry.instance_id === instance.instanceId)
       const evidenceSha256 = rawEntry ? await sha256Hex(utf8(JSON.stringify(rawEntry))) : null
       let verdict: InstanceVerdict
       if (testVerifier && isObject(rawEntry) && isObject(rawEntry.test_attestation)) {
         verdict = { ...(await testVerifier.verifyTestInstance({ chuteId, instance, entry: rawEntry, nonce, bucket: answer.bucket, fetchedAt: answer.fetchedAt, now: now() })), evidenceSha256 }
       } else {
+        const checkedAt = now()
         const result = await verifyInstance(
-          { chuteId, instanceId: instance.instanceId, configId: instance.configId, version: instance.version, chuteEvidence: evidenceBytes, fetchedAt: answer.fetchedAt },
+          { chuteId, instanceId: instance.instanceId, configId: instance.configId, version: instance.version, chuteEvidence: utf8(JSON.stringify(answer.evidence)), fetchedAt: answer.fetchedAt },
           {
             nonce,
             e2ePubkey: instance.e2ePubkey,
@@ -326,7 +342,9 @@ export function createAttestor(options: AttestorOptions = {}) {
             imageDigests: digests,
             fetcher,
             cache,
-            now: now(),
+            now: checkedAt,
+            // The verifier counts from the fetch, a verdict here from this check (verdictFrom).
+            maxAge: Math.ceil(Math.max(0, checkedAt - answer.fetchedAt) / 1000) + VERDICT_SECONDS,
             pccsUrl: `${origin}/api/chat/e2e/pccs`,
             nrasAttestUrl: `${origin}/api/chat/e2e/nras`,
             nrasJwksUrl: `${origin}/api/chat/e2e/nras/jwks`,
@@ -337,6 +355,7 @@ export function createAttestor(options: AttestorOptions = {}) {
         const gpu = result.details.gpu
         const gpus = gpu ? { attested: gpu.attested, total: Number(gpu.of ?? gpu.attested) } : null
         verdict = verdictFrom(instance, chuteId, result, {
+          checkedAt,
           bucket: answer.bucket,
           fetchedAt: answer.fetchedAt,
           evidenceSha256,

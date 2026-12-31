@@ -95,6 +95,6 @@ export async function verifyTestInstance(input: {
     layout: level === 'strong' ? 'bound' : 'unbound',
     code: 'ok',
     reason: 'test root',
-    validUntil: Math.min(input.now + 900_000, (input.bucket + 3) * 300_000),
+    validUntil: input.now + 900_000,
   }
 }

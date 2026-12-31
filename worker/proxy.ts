@@ -160,7 +160,8 @@ export async function handleRequest(
     const responseHeaders = new Headers(upstream.headers);
     responseHeaders.set('x-chutes-read-retries', String(readRetries));
     responseHeaders.set('x-robots-tag', 'noindex, nofollow');
-    if (incoming.pathname.startsWith('/api/compute/')) responseHeaders.set('cache-control', 'no-store');
+    // Of these only the GPUs' public prices may be kept, for as long as the backend says.
+    if (incoming.pathname.startsWith('/api/compute/') && incoming.pathname !== '/api/compute/gpu-prices') responseHeaders.set('cache-control', 'no-store');
     // Do not read the body here: this preserves streaming and backpressure.
     return new Response(wholeOrBroken(request.method, upstream.body, responseHeaders), {
       status: upstream.status,

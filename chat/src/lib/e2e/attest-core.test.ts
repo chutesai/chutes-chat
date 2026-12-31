@@ -10,7 +10,7 @@ import { createRequire } from 'node:module'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DCAP_WASM_SHA256 } from 'chutes-attest-web'
 import { ATTEST_WEB_PIN } from './attest-pin'
-import { bucketAccepted, bucketNonce, currentBucket } from './bucket'
+import { bucketAccepted, bucketAcceptedUntil, bucketNonce, currentBucket } from './bucket'
 import { b64encode, sha256Hex, utf8 } from './bytes'
 import { createAttestor, relayUrl } from './attest-core'
 
@@ -45,10 +45,11 @@ describe('bucket nonces', () => {
     expect(await bucketNonce(chute, bucket)).toBe(nonce)
   })
 
-  it('accepts now-2 … now+1 only', () => {
+  it('accepts buckets at most two days old, and the next one', () => {
     const now = 5888208 * 300_000 + 10_000
     expect(currentBucket(now)).toBe(5888208)
-    expect([5888205, 5888206, 5888207, 5888208, 5888209, 5888210].map((b) => bucketAccepted(b, now))).toEqual([false, true, true, true, true, false])
+    expect([0, 5887632, 5887633, 5888208, 5888209, 5888210, 5888208.5, NaN].map((b) => bucketAccepted(b, now))).toEqual([false, false, true, true, true, false, false, false])
+    expect(bucketAcceptedUntil(5887633)).toBe((5888208 + 1) * 300_000)
   })
 })
 
@@ -72,10 +73,12 @@ describe('relayUrl', () => {
   })
 })
 
-interface Served { bucket: number; entries: unknown[] }
+interface Served { bucket: number; entries: unknown[]; fetchedAt?: number }
 
-function attestor(served: Served | { status: number }, options: { measurements?: number } = {}) {
+/** `served` for every instance, or by instance id. */
+function attestor(everyone: Served | { status: number } | Record<string, Served | { status: number }>, options: { measurements?: number } = {}) {
   const requests: string[] = []
+  const slept: number[] = []
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
     requests.push(url)
@@ -84,12 +87,15 @@ function attestor(served: Served | { status: number }, options: { measurements?:
     }
     if (url === 'https://api.chutes.ai/chutes/image_digests') return new Response(IMAGE_DIGESTS)
     if (url.startsWith(`${ORIGIN}/api/chat/e2e/evidence/`)) {
+      const asked = new URL(url).searchParams.getAll('instance_id')
+      expect(asked).toHaveLength(1)
+      const served = ('status' in everyone || 'bucket' in everyone ? everyone : everyone[asked[0]!]) as Served | { status: number }
       if ('status' in served) return new Response('{}', { status: served.status, headers: { 'Retry-After': '1' } })
-      return new Response(JSON.stringify({ chute_id: CHUTE, bucket: served.bucket, nonce: 'ignored', fetched_at: Math.floor(Date.now() / 1000), evidence: { evidence: served.entries, failed_instance_ids: [], excluded_instance_ids: [] } }))
+      return new Response(JSON.stringify({ chute_id: CHUTE, bucket: served.bucket, nonce: 'ignored', fetched_at: Math.floor((served.fetchedAt ?? Date.now()) / 1000), evidence: { evidence: served.entries, failed_instance_ids: [], excluded_instance_ids: [] } }))
     }
     return new Response('', { status: 404 })
   })
-  return { attestor: createAttestor({ fetch: fetch as unknown as typeof globalThis.fetch, dcapBytes: async () => DCAP, sleep: async () => {} }), requests }
+  return { attestor: createAttestor({ fetch: fetch as unknown as typeof globalThis.fetch, dcapBytes: async () => DCAP, sleep: async (ms) => { slept.push(ms) } }), requests, slept }
 }
 
 // chutes-attest's recorded production documents (tests/assets/inference at bd88056d).
@@ -99,11 +105,40 @@ const KEY = b64encode(new Uint8Array(1184).fill(7))
 const instance = { instanceId: 'inst-1', e2ePubkey: KEY, configId: 'cfg', version: 'v' }
 
 describe('createAttestor', () => {
-  it('evidence outside the accepted window gives no verdict', async () => {
-    const { attestor: a } = attestor({ bucket: currentBucket() - 5, entries: [] })
+  it.each([5, -577])('evidence outside the accepted window gives no verdict (%i buckets from now)', async (offset) => {
+    const { attestor: a } = attestor({ bucket: currentBucket() + offset, entries: [] })
     const [verdict] = await a.verifyInstances({ chuteId: CHUTE, origin: ORIGIN, instances: [instance] }, 'csrf')
     expect(verdict).toMatchObject({ verified: false, code: 'unavailable' })
     expect(verdict!.reason).toMatch(/outside the accepted window/)
+  })
+
+  it('judges each instance by its own evidence, at most two days old, for 15 minutes from the check', async () => {
+    vi.stubEnv('PUBLIC_CHAT_E2E_TEST_ATTEST', '1')
+    const at = Date.now()
+    const serve = async (instanceId: string, days: number, key = KEY): Promise<Served> => {
+      const bucket = currentBucket(at - days * 86_400_000)
+      const nonce = await bucketNonce(CHUTE, bucket)
+      const payload = { chute_id: CHUTE, instance_id: instanceId, nonce, report_data: await sha256Hex(utf8(nonce + key)), level: 'vm' }
+      return { bucket, fetchedAt: bucket * 300_000, entries: [{ instance_id: instanceId, test_attestation: signTest(payload) }] }
+    }
+    const { attestor: a, requests, slept } = attestor({
+      'inst-new': await serve('inst-new', 0),
+      'inst-old': await serve('inst-old', 1.9),
+      'inst-too-old': await serve('inst-too-old', 2),
+      'inst-other-key': await serve('inst-other-key', 1.9, b64encode(new Uint8Array(1184).fill(9))),
+      'inst-missing': { status: 503 },
+    })
+    const ids = ['inst-new', 'inst-old', 'inst-too-old', 'inst-other-key', 'inst-missing']
+    const verdicts = await a.verifyInstances({ chuteId: CHUTE, origin: ORIGIN, instances: ids.map((instanceId) => ({ ...instance, instanceId })) }, null)
+    expect(verdicts.map((verdict) => verdict.code)).toEqual(['ok', 'ok', 'unavailable', 'key_binding', 'unavailable'])
+    expect(verdicts[1]!.bucket).toBe(currentBucket(at - 1.9 * 86_400_000))
+    for (const verdict of verdicts.slice(0, 2)) {
+      expect(verdict.validUntil! - at).toBeGreaterThanOrEqual(900_000)
+      expect(verdict.validUntil! - Date.now()).toBeLessThanOrEqual(900_000)
+    }
+    // The one that isn't in yet is not waited for.
+    expect(requests.filter((url) => url.includes('/e2e/evidence/'))).toHaveLength(5)
+    expect(slept).toEqual([])
   })
 
   it('a missing measurement list or evidence cache gives no verdict, after retrying a 503', async () => {

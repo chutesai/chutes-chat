@@ -8,8 +8,9 @@
  *   `validUntil`; a refusal is remembered for 60 s. A new key for the same instance is verified afresh. The key a
  *   request is sealed to is always the key its verdict names (`acquire` re-checks right before handing it out).
  * - Choice per (chat, chute): the instance this chat used last if it is listed and verified (the instance's prefix
- *   cache), else a verified listed one (the strong level first), else the listed ones are verified in
- *   parallel and the first that passes is taken. None: list once more (another random sample), then fail closed.
+ *   cache), else a verified listed one (the strong level first; the others are verified meanwhile), else the listed
+ *   ones are verified in parallel and one that passes is taken. None: list once more (another random sample), then
+ *   fail closed.
  * - Failover (transport.ts): an instance at capacity, gone, failing the key exchange or unreachable before any byte
  *   arrives is released (not preferred again for a while), and the call is sealed again to another verified instance
  *   with a fresh nonce; a refused nonce drops the listing.
@@ -166,7 +167,7 @@ function detailCode(body: unknown): string | undefined {
 
 /**
  * How far this device's clock is from the relay's (`Date` of the last listing), in ms; positive when the device is
- * behind. Only to explain a verification that could not decide (NVIDIA's tokens and the evidence window are judged on
+ * behind. Only to explain a verification that could not decide (NVIDIA's tokens and the evidence's bucket are judged on
  * this device's clock, which is never replaced by the server's).
  */
 let clockSkewMs = 0
@@ -281,8 +282,10 @@ async function verify(chuteId: string, entries: ListedEntry[]): Promise<void> {
       void one.then((verdict) => {
         verifying.delete(key)
         if (!verdict) return
+        // On a device that is ahead NVIDIA's token has run out, which the verifier calls a failed GPU check.
+        const tokenRanOut = verdict.code === 'gpu' && clockSkewMs < -CLOCK_SKEW_LIMIT_MS
         if (verdict.verified) verdicts.set(key, verdict)
-        else if (verdict.code !== 'unavailable' && verdict.code !== 'timeout' && verdict.code !== 'clock') refusals.set(key, { verdict, until: clock() + REFUSAL_TTL_MS })
+        else if (!tokenRanOut && verdict.code !== 'unavailable' && verdict.code !== 'timeout' && verdict.code !== 'clock') refusals.set(key, { verdict, until: clock() + REFUSAL_TTL_MS })
         else lastNoVerdict.set(key, verdict)
         changed()
       }, () => verifying.delete(key))
@@ -295,6 +298,18 @@ async function verify(chuteId: string, entries: ListedEntry[]): Promise<void> {
 function released(chuteId: string, instanceId: string): boolean {
   const until = stateOf(chuteId).released.get(instanceId)
   return until !== undefined && until > clock()
+}
+
+/**
+ * `verify` for a call about to be sent. With a verified instance at hand the others are verified behind it: a new one
+ * whose evidence isn't in yet can take a while, and the call doesn't wait for it. Nor when the verified one's nonces are
+ * used up: `acquire` then lists again.
+ */
+async function verifyFor(chuteId: string, entries: ListedEntry[], signal?: AbortSignal): Promise<void> {
+  const ready = entries.some((entry) => liveVerdict(chuteId, entry) && !released(chuteId, entry.instanceId))
+  const verified = verify(chuteId, entries)
+  if (!ready) return untilAborted(verified, signal)
+  void verified.catch(() => {})
 }
 
 function rank(chuteId: string, chatKey: string | null, entries: ListedEntry[]): ListedEntry[] {
@@ -335,11 +350,11 @@ export async function acquire(chuteId: string, options: AcquireOptions): Promise
     if (options.signal?.aborted) throw options.signal.reason ?? new DOMException('Aborted', 'AbortError')
     const listed = await listing(chuteId, options.modelName, { force: forceListing, signal: options.signal })
     forceListing = false
-    await untilAborted(verify(chuteId, listed.entries.filter((entry) => !exclude.has(entry.instanceId))), options.signal)
+    await verifyFor(chuteId, listed.entries.filter((entry) => !exclude.has(entry.instanceId)), options.signal)
     // Verifying can take longer than a listing's nonces live: take them from a listing that is still fresh (the same
     // one when it is; the verdicts are keyed by instance and key, so they carry over).
     const current = await listing(chuteId, options.modelName, { signal: options.signal })
-    if (current !== listed) await untilAborted(verify(chuteId, current.entries.filter((entry) => !exclude.has(entry.instanceId))), options.signal)
+    if (current !== listed) await verifyFor(chuteId, current.entries.filter((entry) => !exclude.has(entry.instanceId)), options.signal)
     const candidates = current.entries.filter((entry) => !exclude.has(entry.instanceId))
     const usable = candidates.filter((entry) => liveVerdict(chuteId, entry) && entry.nonces.length > 0)
     const preferred = usable.filter((entry) => !released(chuteId, entry.instanceId))

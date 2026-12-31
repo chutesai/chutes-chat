@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -110,6 +111,11 @@ function loadServiceWorker(scriptUrl = 'https://app.test/sw.js?v=build-2') {
 }
 
 describe('chat/public/sw.js', () => {
+  it('differs from the script of tabs that accept evidence for 15 minutes only, so that they offer the reload', () => {
+    const script = readFileSync(path.join(process.cwd(), 'chat/public/sw.js'))
+    expect(createHash('sha256').update(script).digest('hex')).not.toBe('3b4ef51e379a14d9907eb98ae2d29bca36e2c10185ee017bc40e6bb87b80916b')
+  })
+
   it('never handles API, cross-origin or non-GET requests', async () => {
     const sw = loadServiceWorker()
     expect(await sw.fire(new Request('https://app.test/api/chat/messages/chat/c1/encrypted'))).toBeUndefined()

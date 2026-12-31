@@ -13,7 +13,7 @@ Per chute (the e2e catalog's models; chat/src/lib/e2e/models.ts maps them for th
     stub/other-TEE    7b5d3e9f-…  no test record: the real verifier gets the stub's unsigned quote and refuses it
     stub/swapped-TEE  5c3d2e1f-…  the record binds another key than the listed one (a relay that swapped keys)
 
-The backend caches evidence per chute and 5-minute bucket, so these are fixed per chute rather than switched.
+The backend keeps an instance's evidence while it runs, so these are fixed per chute rather than switched.
 Behaviour switches, read on every call from the JSON file named by E2E_STUB_BEHAVIOUR (the same file as the stub's
 ``--behaviour``), for chutes not named above:
 

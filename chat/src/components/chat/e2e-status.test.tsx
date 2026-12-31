@@ -140,6 +140,15 @@ describe('the verification drawer’s web search section', () => {
   })
 })
 
+describe('the verification drawer’s evidence', () => {
+  it('is dated by its day too: it is as old as the instance', () => {
+    const at = new Date(2026, 11, 28, 15, 5).getTime()
+    const verdict = { instanceId: 'inst-1', verified: true, level: 'strong', verifiedAt: Date.now(), bucket: at / 300_000, gpuMode: null, gpus: null } as InstanceVerdict
+    render(<VerificationDrawer isOpen onClose={() => {}} model="m" verdict={verdict} />)
+    expect(screen.getByText('Evidence').nextElementSibling!.textContent).toMatch(/^Dec 28, 3:05\sPM–3:10\sPM, verified just now$/)
+  })
+})
+
 describe('the verification drawer’s GPUs', () => {
   it.each([
     { gpuMode: 'ppcie-per-gpu', count: 8, shown: '8 of 8 GPUs attested by NVIDIA (ppcie-per-gpu)' },

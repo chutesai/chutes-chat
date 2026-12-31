@@ -194,6 +194,24 @@ describe('sendMessage with E2E inference on', () => {
     expect(clock.error?.message).toMatch(/^Your device's clock is off, so the model's attestation can't be checked\./)
   })
 
+  it('takes a failed GPU check for the clock when the device is ahead, and forgets it once the clock is set', async () => {
+    const failed = (request: VerifyRequest) => request.instances.map((instance) => ({ ...verifiedVerdictFor(request.chuteId, instance), verified: false, level: null, code: 'gpu' as const, validUntil: null }))
+    install({ serverDateOffsetMs: -5 * 3_600_000 })
+    verifier.answer = failed
+    expect((await send()).error?.message).toMatch(/clock is off by about 300 minutes.*Nothing was sent\./)
+    expect(invokes()).toHaveLength(0)
+    install({ serverDateOffsetMs: 0 })
+    verifyAll()
+    expect((await send()).done).toBe('echo: hello secret')
+    // On a clock that is right or behind no token of NVIDIA's has run out: a refusal.
+    for (const serverDateOffsetMs of [0, 5 * 60_000]) {
+      resetInstances()
+      install({ serverDateOffsetMs })
+      verifier.answer = failed
+      expect((await send()).error?.message).toMatch(/did not pass verification \(gpu\)\. Nothing was sent\./)
+    }
+  })
+
   it('takes only a verified instance when one of them fails, and prefers the strong level', async () => {
     install({}, 3)
     verifier.answer = (request) => request.instances.map((instance) => {
@@ -204,6 +222,28 @@ describe('sendMessage with E2E inference on', () => {
     expect(run.done).toBe('echo: hello secret')
     expect(invokes()[0]!.headers['x-instance-id']).toBe('inst-2')
     expect(run.records[0]).toMatchObject({ level: 'strong', instance_id: 'inst-2' })
+  })
+
+  it('a message goes to a verified instance without waiting for the evidence of a new one', async () => {
+    install()
+    verifier.answer = (request) => request.instances.map((instance) => {
+      const verdict = verifiedVerdictFor(request.chuteId, instance)
+      return instance.instanceId === 'inst-1' ? { ...verdict, verified: false, level: null, code: 'unavailable' as const, validUntil: null } : verdict
+    })
+    expect((await send()).done).toBe('echo: hello secret')
+    const asked: string[] = []
+    const stuck = Promise.withResolvers<InstanceVerdict[]>()
+    verifier.answer = ((request: VerifyRequest) => {
+      asked.push(...request.instances.map((instance) => instance.instanceId))
+      return stuck.promise
+    }) as unknown as typeof verifier.answer
+    expect((await send()).done).toBe('echo: hello secret')
+    expect(asked).toEqual(['inst-1'])
+    // Nor when the listing's nonces for the verified one are used up (three here): it lists again.
+    for (let more = 0; more < 3; more += 1) expect((await send()).done).toBe('echo: hello secret')
+    expect(relay.calls.filter((call) => call.path === `/api/chat/e2e/instances/${CHUTE}`)).toHaveLength(2)
+    expect(invokes().map((call) => call.headers['x-instance-id'])).toEqual(Array(5).fill('inst-0'))
+    stuck.resolve([])
   })
 
   it('a listed key the verdict does not name fails verification and nothing is sent', async () => {

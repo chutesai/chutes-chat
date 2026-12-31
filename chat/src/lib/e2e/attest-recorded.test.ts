@@ -67,6 +67,24 @@ it('verifies the instance with Intel’s and NVIDIA’s own signatures', async (
   expect(asked.map((request) => request.claims_version)).toEqual(['3.0'])
 })
 
+it.each([
+  { age: 'a day', minutes: 24 * 60, validUntil: AT + 900_000 },
+  // Never past the two days, which end with this bucket.
+  { age: 'almost two days', minutes: 48 * 60 - 5, validUntil: (currentBucket(AT) + 1) * 300_000 },
+])('verifies evidence fetched $age ago for 15 minutes from the check', async ({ minutes, validUntil }) => {
+  const dcap = createRequire(import.meta.url).resolve('chutes-attest-web/dcap.wasm')
+  const fetchedAt = AT - minutes * 60_000
+  const answers = relay([])
+  const old = async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).startsWith(`${RELAY}evidence/`)
+      ? Response.json({ chute_id: CASE.chute_id, bucket: currentBucket(fetchedAt), fetched_at: fetchedAt / 1000, evidence: EVIDENCE })
+      : answers(input, init)
+  const attestor = createAttestor({ fetch: old as typeof fetch, now: () => AT, dcapBytes: async () => new Uint8Array(readFileSync(dcap)) })
+  const instance = { instanceId: CASE.instance_id, e2ePubkey: LISTED.e2e_pubkey, configId: null, version: null }
+  const [verdict] = await attestor.verifyInstances({ chuteId: CASE.chute_id, origin: ORIGIN, instances: [instance] }, null)
+  expect(verdict).toMatchObject({ verified: true, code: 'ok', verifiedAt: AT, validUntil, evidenceFetchedAt: fetchedAt })
+})
+
 /** A report with its opaque data in the layout of newer NVIDIA drivers: behind a header, a value type in every field. */
 function newerLayout(evidence: string): string {
   const report = Buffer.from(evidence, 'base64')

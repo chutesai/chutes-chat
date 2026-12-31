@@ -61,6 +61,10 @@ function ago(ms: number, now = Date.now()): string {
   return minutes < 60 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`
 }
 
+function day(ms: number): string {
+  return new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' })
+}
+
 function clock(ms: number): string {
   return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
@@ -354,7 +358,7 @@ function DrawerBody({ onClose, model, verdict }: { onClose: () => void; model: s
           </dd>
           <dt className="text-muted">Evidence</dt>
           <dd>
-            {verdict.bucket !== null ? `${clock(verdict.bucket * 300_000)}–${clock((verdict.bucket + 1) * 300_000)}, verified ` : 'Verified '}
+            {verdict.bucket !== null ? `${day(verdict.bucket * 300_000)}, ${clock(verdict.bucket * 300_000)}–${clock((verdict.bucket + 1) * 300_000)}, verified ` : 'Verified '}
             {ago(verdict.verifiedAt)}
           </dd>
           {verdict.validUntil ? (<>

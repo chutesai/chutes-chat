@@ -13,7 +13,9 @@
 // The page also clears them on sign-out (lib/sw-caches.ts).
 //
 // Updates: a new worker waits until the page asks it to take over (the
-// app shows "A new version is available"), then claims the open tabs.
+// app shows "A new version is available"), then claims the open tabs. An
+// open tab checks only this file for changes: a release that the tabs opened
+// before it can't work with raises this number, and they offer the reload: 1
 
 const BUILD = (() => {
   const v = new URL(self.location.href).searchParams.get('v') || ''
