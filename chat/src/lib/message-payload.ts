@@ -100,7 +100,7 @@ export interface ImportedFrom {
 /**
  * What served a reply that ran end-to-end encrypted (lib/e2e): the instance and the verdict the browser reached on its
  * key before it encrypted to it. Inside the ciphertext only. `level`: `strong` is VM
- * image 1.6.0 with the key bound to the workload; `vm` binds the key to an attested VM.
+ * image 1.6.0 or later with the key bound to the workload; `vm` binds the key to an attested VM.
  */
 export interface E2ERecord {
   protocol: 'v1'

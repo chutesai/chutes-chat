@@ -35,7 +35,7 @@ describe('AccountDeletedPage', () => {
   it('says the chat account was deleted, that the Chutes account is unaffected, and links to sign-in', () => {
     state.deletedHere = true
     render(<AccountDeletedPage />)
-    expect(screen.getByRole('heading', { name: 'Your chat account was deleted.' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Your chat account was deleted' })).toBeInTheDocument()
     expect(screen.getByText('Your Chutes account and balance are not affected.')).toBeInTheDocument()
     expect(screen.getByText('Signing in again starts a new chat account.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Sign in/ })).toHaveAttribute('href', '/signin/')
@@ -46,7 +46,7 @@ describe('AccountDeletedPage', () => {
     state.deletedHere = true
     state.status = 'ready'
     render(<AccountDeletedPage />)
-    expect(screen.getByRole('heading', { name: 'Your chat account was deleted.' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Your chat account was deleted' })).toBeInTheDocument()
     expect(replace).not.toHaveBeenCalled()
   })
 
@@ -60,7 +60,7 @@ describe('AccountDeletedPage', () => {
     state.status = status
     render(<AccountDeletedPage />)
     await waitFor(() => expect(replace).toHaveBeenCalledWith(route))
-    expect(screen.queryByRole('heading', { name: 'Your chat account was deleted.' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Your chat account was deleted' })).not.toBeInTheDocument()
   })
 
   it('waits for the session read on a direct visit', () => {

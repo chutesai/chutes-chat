@@ -96,6 +96,9 @@ function bodiesContain(requests: Request[], text: string): string[] {
 }
 
 const invokes = (requests: Request[]) => requests.filter((request) => request.url().endsWith('/api/chat/e2e/invoke'))
+/** The instances the sealed calls went to, in order: a message's (its answer is a stream) or those of a chat's title (no stream). */
+const sentTo = (requests: Request[], what: 'message' | 'title') => invokes(requests)
+  .filter((request) => request.headers()['x-e2e-stream'] === String(what === 'message')).map((request) => request.headers()['x-instance-id'])
 
 async function send(page: Page, text: string) {
   const input = getComposer(page)
@@ -214,14 +217,25 @@ test('an instance at capacity fails over to another verified one', async ({ brow
   const { page, close } = await cohortPage(browser, testInfo)
   try {
     const requests = recordRequests(page)
-    behaviour({ instance_status: { [INSTANCE(0)]: 429 } })
+    // Chat picks one of the two instances at random: whichever the message goes to first is full.
+    let full: string | undefined
+    await page.route('**/api/chat/e2e/invoke', async (route) => {
+      if (!full) {
+        full = route.request().headers()['x-instance-id']!
+        behaviour({ instance_status: { [full]: 429 } })
+      }
+      await route.continue()
+    })
     await pickModel(page, 'Model', STUB_MODEL)
     const stored = waitForAssistantStore(page)
     await send(page, 'fail over please')
     await stored
     await expect(lastMessage(page, 'assistant')).toContainText('echo: fail over please')
-    const used = invokes(requests).map((request) => request.headers()['x-instance-id'])
-    expect(used.at(-1)).toBe(INSTANCE(1))
+    const other = full === INSTANCE(0) ? INSTANCE(1) : INSTANCE(0)
+    // Refused once, then sent to the other one, and never again to the full one.
+    expect(sentTo(requests, 'message')).toEqual([full, other])
+    // The title is a call of its own, after the answer. It goes to the other one at once: a full instance is avoided for a minute.
+    await expect.poll(() => sentTo(requests, 'title')).toEqual([other])
   } finally {
     await close()
   }

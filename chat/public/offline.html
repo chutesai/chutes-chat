@@ -16,14 +16,17 @@
       :root { --paper: #191e23; --panel: #1f252b; --ink: #f2ede3; --reading: #d0cfc8; --muted: #abb2b8;
         --rule: #485157; --copper: #e4ae80; --action-bg: #e6e3db; --action-fg: #192128; }
     }
+    /* The service worker keeps these two files with this page (sw.js). */
+    @font-face { font-family: 'IBM Plex Sans'; src: url('/fonts/ibm-plex-sans-latin-wght-normal.woff2') format('woff2'); font-weight: 100 700; font-display: swap; }
+    @font-face { font-family: 'IBM Plex Mono'; src: url('/fonts/ibm-plex-mono-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
     body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
-      font-family: Arial, sans-serif; background: var(--paper); color: var(--ink); -webkit-font-smoothing: antialiased; }
+      font-family: 'IBM Plex Sans', Arial, sans-serif; background: var(--paper); color: var(--ink); -webkit-font-smoothing: antialiased; }
     main { box-sizing: border-box; width: min(460px, calc(100vw - 2rem)); padding: 2.25rem 2rem;
       background: var(--panel); border: 1px solid var(--rule); }
     .brand { display: flex; align-items: center; gap: 0.35em; font-size: 22px; font-weight: 600; letter-spacing: -0.035em; }
     .brand svg { height: 0.82em; width: auto; fill: currentColor; }
     .brand b { font-weight: 400; color: var(--copper); letter-spacing: -0.02em; }
-    .eyebrow { margin: 1.75rem 0 0; font: 11px/1.4 ui-monospace, Menlo, monospace; letter-spacing: 0.02em; color: var(--muted); }
+    .eyebrow { margin: 1.75rem 0 0; font: 11px/1.4 'IBM Plex Mono', ui-monospace, Menlo, monospace; letter-spacing: 0.02em; color: var(--muted); }
     h1 { margin: 0.5rem 0 0; font-size: 26px; font-weight: 500; letter-spacing: -0.02em; }
     p { font-size: 14px; line-height: 1.6; color: var(--reading); }
     a { display: flex; align-items: center; justify-content: center; height: 44px; margin-top: 1.5rem;
@@ -37,7 +40,7 @@
       <span aria-hidden="true">Chutes<b>Chat</b></span>
     </div>
     <p class="eyebrow">Chutes Chat</p>
-    <h1>You're offline.</h1>
+    <h1>You're offline</h1>
     <p>Chutes Chat needs a connection: your chats are stored encrypted on the server and decrypted in this browser, and every reply comes from a model on Chutes.</p>
     <a href="/">Try again</a>
   </main>

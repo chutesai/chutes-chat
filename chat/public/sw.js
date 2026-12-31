@@ -1,7 +1,7 @@
 // Chutes Chat service worker.
 //
-// It caches one thing: an offline shell (/offline + icons), shown when
-// a page load fails for lack of a network. Nothing else:
+// It caches one thing: an offline shell (/offline, its fonts and icons),
+// shown when a page load fails for lack of a network. Nothing else:
 //   - never API responses (/api/), other origins (presigned storage URLs),
 //     POSTs, or anything else: chat content, files and keys never land in a
 //     cache (blob: and data: URLs don't reach a service worker at all);
@@ -24,7 +24,8 @@ const SHELL_CACHE = `chutes-chat-shell-${BUILD}`
 // (/offline.html itself redirects there, and a redirected response can't
 // answer a navigation).
 const OFFLINE_URL = '/offline'
-const SHELL_ASSETS = [OFFLINE_URL, '/icons/icon-192.png', '/icons/favicon-32.png']
+const OFFLINE_FONTS = ['/fonts/ibm-plex-sans-latin-wght-normal.woff2', '/fonts/ibm-plex-mono-latin-400-normal.woff2']
+const SHELL_ASSETS = [OFFLINE_URL, ...OFFLINE_FONTS, '/icons/icon-192.png', '/icons/favicon-32.png']
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_ASSETS)))
@@ -55,6 +56,17 @@ async function navigation(request) {
   }
 }
 
+async function offlineFont(request, pathname) {
+  try {
+    return await fetch(request)
+  } catch (err) {
+    const cache = await caches.open(SHELL_CACHE)
+    const font = await cache.match(pathname)
+    if (!font) throw err
+    return font
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   const request = event.request
   if (request.method !== 'GET') return
@@ -63,5 +75,7 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/')) return
   if (request.mode === 'navigate') {
     event.respondWith(navigation(request))
+  } else if (OFFLINE_FONTS.includes(url.pathname)) {
+    event.respondWith(offlineFont(request, url.pathname))
   }
 })

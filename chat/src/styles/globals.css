@@ -1,5 +1,6 @@
 /* Chutes Chat: Tailwind 4, with the theme in @theme. Only chat/src is scanned. */
 @import 'tailwindcss' source(none);
+@import './fonts.css';
 @source '../';
 
 /* Tailwind 3 behaviour the UI is drawn for (the v4 upgrade guide's compatibility rules): hover applies on every device,
@@ -22,51 +23,6 @@
   [role='button']:not(:disabled) {
     cursor: pointer;
   }
-}
-
-/* The brand fonts, self-hosted (chat/public/fonts; CSP font-src 'self'): Geist (sans, as on chutes.ai) with its real
-   italic, and IBM Plex Mono (labels, prices, code). */
-@font-face {
-  font-family: 'Geist';
-  src: url('/fonts/geist-variable.woff2') format('woff2');
-  font-weight: 100 900;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Geist';
-  src: url('/fonts/geist-italic-variable.woff2') format('woff2');
-  font-weight: 100 900;
-  font-style: italic;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'IBM Plex Mono';
-  src: url('/fonts/ibm-plex-mono-latin-400-normal.woff2') format('woff2');
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'IBM Plex Mono';
-  src: url('/fonts/ibm-plex-mono-latin-500-normal.woff2') format('woff2');
-  font-weight: 500;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'IBM Plex Mono';
-  src: url('/fonts/ibm-plex-mono-latin-600-normal.woff2') format('woff2');
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'IBM Plex Mono';
-  src: url('/fonts/ibm-plex-mono-latin-400-italic.woff2') format('woff2');
-  font-weight: 400;
-  font-style: italic;
-  font-display: swap;
 }
 
 /* The semantic tokens components use, never raw colours, so light and dark both work:
@@ -108,7 +64,7 @@
 }
 
 @theme static {
-  --font-sans: 'Geist', Arial, sans-serif;
+  --font-sans: 'IBM Plex Sans', Arial, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --radius-xs: 0;
   --radius-sm: 0;
@@ -122,10 +78,10 @@
 }
 
 /* The Chutes brand palette (chutes.ai / vms.chutes.ai): warm paper, ink
-   text, 1px hairlines, square corners, mono labels in copper. Tokens are
-   "r g b" triplets (`--rgb-*`); the @theme block above maps them to the
-   semantic names components use, and Tailwind's alpha modifiers mix them
-   with transparent.
+   text, IBM Plex Sans and IBM Plex Mono, 1px hairlines, square corners,
+   mono labels in copper. Tokens are "r g b" triplets (`--rgb-*`); the
+   @theme block above maps them to the semantic names components use, and
+   Tailwind's alpha modifiers mix them with transparent.
 
    Theme: `data-theme="light" | "dark"` on <html> (lib/theme.ts). The chat
    Worker sets it from the theme cookie (chat/worker/index.ts), so the first
@@ -357,7 +313,8 @@
     font-size: 0.84em;
     line-height: 1.6;
   }
-  /* Tables: hairline rules between rows, mono column headers. */
+  /* Tables: hairline rules between rows, mono column headers. Cells don't
+     break anywhere: columns would split numbers before the table scrolls. */
   .chat-prose table {
     border-collapse: collapse;
     display: block;
@@ -368,6 +325,7 @@
   .chat-prose td {
     border-bottom: 1px solid rgb(var(--rgb-border));
     padding: 0.5em 1.1em 0.5em 0;
+    overflow-wrap: normal;
     text-align: left;
     vertical-align: top;
   }

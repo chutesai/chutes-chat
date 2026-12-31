@@ -68,7 +68,7 @@ function SignInForm() {
 
   return (
     <Card
-      title="Sign in."
+      title="Sign in"
       subtitle="Chat with open models. Chats with TEE models are end-to-end encrypted. Chats and images are encrypted in your browser before they're stored, and every reply is billed to your Chutes balance."
     >
       <p className="text-sm leading-relaxed text-reading">

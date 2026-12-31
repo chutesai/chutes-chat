@@ -35,7 +35,7 @@ import { settingsPanel } from './chat-test-utils'
  * Each test signs in an account of its own: deleting ends every session of the account.
  */
 
-const DELETED_HEADING = 'Your chat account was deleted.'
+const DELETED_HEADING = 'Your chat account was deleted'
 
 async function storedKeyCount(page: Page): Promise<number> {
   return page.evaluate(() => new Promise<number>((resolve) => {

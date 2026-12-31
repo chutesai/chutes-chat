@@ -50,7 +50,7 @@ function live(verdict: InstanceVerdict | null): verdict is InstanceVerdict {
 }
 
 const LEVEL_TEXT: Record<'strong' | 'vm', string> = {
-  strong: 'Verified: TEE VM image 1.6.0, key bound to the model’s workload',
+  strong: 'Verified: TEE VM image 1.6.0 or later, key bound to the model’s workload',
   vm: 'Verified: key bound to an attested TEE VM',
 }
 
@@ -349,7 +349,8 @@ function DrawerBody({ onClose, model, verdict }: { onClose: () => void; model: s
           <dt className="text-muted">GPUs</dt>
           <dd data-testid="e2e-gpus">
             {verdict.gpus ? `${verdict.gpus.attested} of ${verdict.gpus.total} GPUs attested by NVIDIA` : '—'}
-            {verdict.gpuMode ? ` (${verdict.gpuMode})` : ''}
+            {/* The verifier's mode for a single H100 or H200 is the word "none". */}
+            {verdict.gpuMode && verdict.gpuMode !== 'none' ? ` (${verdict.gpuMode})` : ''}
           </dd>
           <dt className="text-muted">Evidence</dt>
           <dd>

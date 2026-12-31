@@ -97,7 +97,7 @@ for (const { path, ready } of PAGES) {
 test('the offline shell: every address the service worker keeps, unredirected, with the static CSP', async ({ request }) => {
   const sw = await (await request.get('/sw.js')).text()
   const offline = /const OFFLINE_URL = '([^']+)'/.exec(sw)![1]
-  const shell = [offline, ...[...sw.matchAll(/'(\/icons\/[^']+)'/g)].map((m) => m[1])]
+  const shell = [offline, ...[...sw.matchAll(/'(\/(?:icons|fonts)\/[^']+)'/g)].map((m) => m[1])]
   expect(shell.length).toBeGreaterThan(1)
   for (const path of shell) {
     const response = await request.get(path, { maxRedirects: 0 })
@@ -107,5 +107,5 @@ test('the offline shell: every address the service worker keeps, unredirected, w
   const csp = page.headers()['content-security-policy']
   expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'")
   expect(csp).not.toContain('nonce-')
-  expect(await page.text()).toContain('You\'re offline.')
+  expect(await page.text()).toContain('You\'re offline')
 })

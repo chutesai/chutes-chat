@@ -17,7 +17,7 @@ const MIN_PIN_LENGTH = 4
 /** The documents setting a PIN accepts (the backend records the acceptance with the PIN). */
 const TERMS_URL = 'https://chutes.ai/terms/'
 const PRIVACY_URL = 'https://chutes.ai/privacy/'
-const LINK = 'text-accent underline decoration-accent/40 underline-offset-4 hover:decoration-accent'
+const LINK = 'whitespace-nowrap text-accent underline decoration-accent/40 underline-offset-4 hover:decoration-accent'
 
 const METER_SEGMENTS: Record<PinStrengthLevel, number> = { empty: 0, weak: 1, fair: 2, strong: 3 }
 const METER_COLOUR: Record<PinStrengthLevel, string> = { empty: 'bg-border', weak: 'bg-danger', fair: 'bg-warning', strong: 'bg-success' }

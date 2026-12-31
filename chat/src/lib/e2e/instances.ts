@@ -8,7 +8,7 @@
  *   `validUntil`; a refusal is remembered for 60 s. A new key for the same instance is verified afresh. The key a
  *   request is sealed to is always the key its verdict names (`acquire` re-checks right before handing it out).
  * - Choice per (chat, chute): the instance this chat used last if it is listed and verified (the instance's prefix
- *   cache), else a verified listed one (VM image 1.6.0's strong level first), else the listed ones are verified in
+ *   cache), else a verified listed one (the strong level first), else the listed ones are verified in
  *   parallel and the first that passes is taken. None: list once more (another random sample), then fail closed.
  * - Failover (transport.ts): an instance at capacity, gone, failing the key exchange or unreachable before any byte
  *   arrives is released (not preferred again for a while), and the call is sealed again to another verified instance

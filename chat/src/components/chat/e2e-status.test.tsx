@@ -13,7 +13,7 @@ vi.mock('@/lib/e2e/attest-client', () => ({
   stopAttestation: vi.fn(),
 }))
 
-import type { SearchVerdict } from '@/lib/e2e/attest-types'
+import type { InstanceVerdict, SearchVerdict } from '@/lib/e2e/attest-types'
 import type { E2ERecord, SearchVmRecord } from '@/lib/message-payload'
 import { useMessageGraphStore } from '@/lib/stores/messageGraphStore'
 import type { Message } from '@/lib/types'
@@ -137,6 +137,17 @@ describe('the verification drawer’s web search section', () => {
       { format: 'chutes-chat.search-vm-record.v1', record: FIRST },
       ...[...more].reverse().map((record) => ({ format: 'chutes-chat.search-vm-record.v1', record })),
     ])
+  })
+})
+
+describe('the verification drawer’s GPUs', () => {
+  it.each([
+    { gpuMode: 'ppcie-per-gpu', count: 8, shown: '8 of 8 GPUs attested by NVIDIA (ppcie-per-gpu)' },
+    { gpuMode: 'none', count: 1, shown: '1 of 1 GPUs attested by NVIDIA' },
+  ])('shows "$shown" for the mode $gpuMode', ({ gpuMode, count, shown }) => {
+    const verdict = { instanceId: 'inst-1', verified: true, level: 'strong', verifiedAt: Date.now(), bucket: null, gpuMode, gpus: { attested: count, total: count } } as InstanceVerdict
+    render(<VerificationDrawer isOpen onClose={() => {}} model="m" verdict={verdict} />)
+    expect(screen.getByTestId('e2e-gpus').textContent).toBe(shown)
   })
 })
 

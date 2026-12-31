@@ -145,6 +145,22 @@ describe('chat/public/sw.js', () => {
     expect(sw.self.skipWaiting).toHaveBeenCalled()
   })
 
+  it('keeps the offline page\'s fonts, and answers them from its cache only without a network', async () => {
+    const page = readFileSync(path.join(process.cwd(), 'chat/public/offline.html'), 'utf8')
+    const fonts = [...page.matchAll(/url\('([^']+)'\)/g)].map((m) => m[1])
+    expect(fonts).toHaveLength(2)
+    const sw = loadServiceWorker()
+    let installDone: Promise<unknown> | undefined
+    sw.handlers.install({ waitUntil: (p: Promise<unknown>) => { installDone = p } })
+    await installDone
+    for (const font of fonts) {
+      expect(await (await sw.fire(new Request(`https://app.test${font}`)))!.text()).toBe(`network ${font}`)
+      sw.fetchMock.mockRejectedValueOnce(new TypeError('offline'))
+      expect(await (await sw.fire(new Request(`https://app.test${font}`)))!.text()).toBe(`cached ${font}`)
+    }
+    expect(await sw.fire(new Request('https://app.test/fonts/ibm-plex-sans-greek-wght-normal.woff2'))).toBeUndefined()
+  })
+
   it('never answers a navigation with a response marked redirected', async () => {
     const sw = loadServiceWorker()
     const store = new Map<string, Response>()

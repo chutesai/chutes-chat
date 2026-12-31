@@ -64,7 +64,7 @@ const assets = vi.fn(async (request: Request) => {
   if (pathname === '/_astro/root.js') return new Response('export {}', { headers: { 'content-type': 'text/javascript', 'cache-control': 'public, max-age=0, must-revalidate' } });
   if (pathname === '/sw.js') return new Response('self.addEventListener("fetch", () => {})', { headers: { 'content-type': 'text/javascript' } });
   if (pathname === '/manifest.webmanifest') return new Response('{}', { headers: { 'content-type': 'application/octet-stream' } });
-  if (pathname === '/fonts/geist-variable.woff2') return new Response('font', { headers: { 'content-type': 'font/woff2' } });
+  if (pathname === '/fonts/ibm-plex-sans-latin-wght-normal.woff2') return new Response('font', { headers: { 'content-type': 'font/woff2' } });
   if (pathname === '/og/chutes-chat.png') {
     if (request.headers.has('range')) return new Response('pn', { status: 206, headers: { 'content-type': 'image/png', 'content-range': 'bytes 0-1/3' } });
     return new Response('png', { headers: { 'content-type': 'image/png' } });
@@ -273,7 +273,7 @@ describe('the build’s files', () => {
 
   it('serve the web app manifest as a manifest, and fonts as they are', async () => {
     expect((await get('/manifest.webmanifest')).headers.get('content-type')).toBe('application/manifest+json; charset=utf-8');
-    const font = await get('/fonts/geist-variable.woff2');
+    const font = await get('/fonts/ibm-plex-sans-latin-wght-normal.woff2');
     expect(font.headers.get('content-type')).toBe('font/woff2');
     expectSecurityHeaders(font);
   });

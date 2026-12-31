@@ -26,7 +26,7 @@ function AccountDeleted() {
   if (!deletedHere) return <FullPageMessage>Loading…</FullPageMessage>
 
   return (
-    <Card title="Your chat account was deleted." subtitle="Your Chutes account and balance are not affected.">
+    <Card title="Your chat account was deleted" subtitle="Your Chutes account and balance are not affected.">
       <p className="text-sm leading-relaxed text-reading">Signing in again starts a new chat account.</p>
       <Link
         href="/signin/"

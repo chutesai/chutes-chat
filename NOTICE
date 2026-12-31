@@ -19,9 +19,14 @@ chat/src/lib/e2e/testdata/e2ee-proxy-crypto-vectors.json
     The known-answer vectors of chutesai/e2ee-proxy (https://github.com/chutesai/e2ee-proxy,
     tests/crypto/vectors.json at commit 7d40b48): MIT License (notice M1 below).
 
-chat/public/fonts/geist-variable.woff2, chat/public/fonts/geist-italic-variable.woff2
-    Geist, from the geist 1.10.0 npm package: SIL Open Font License 1.1,
-    chat/public/fonts/geist-OFL.txt.
+chat/src/lib/e2e/testdata/h200-1.5.0/
+    A recorded test case of chutesai/chutes-attest v0.13.0 (https://github.com/chutesai/chutes-attest,
+    tests/assets/inference/h200-1.5.0). collateral.json and the certificates in the quote are Intel's;
+    nras-answer.json, nras-jwks.json and the GPUs' certificates are NVIDIA's.
+
+chat/public/fonts/ibm-plex-sans-*.woff2
+    IBM Plex Sans, from the @fontsource-variable/ibm-plex-sans 6.0.2 npm package: SIL Open Font
+    License 1.1, chat/public/fonts/ibm-plex-sans-OFL.txt.
 
 chat/public/fonts/ibm-plex-mono-*.woff2
     IBM Plex Mono, from the @fontsource/ibm-plex-mono 5.3.2 npm package: SIL Open Font License
@@ -31,8 +36,8 @@ public/fonts/ibm-plex-sans-variable-latin.woff2
     IBM Plex Sans (variable, Latin subset), as Google Fonts serves it (ibmplexsans v23): SIL Open
     Font License 1.1, public/fonts/ibm-plex-sans-OFL.txt. chat/scripts/og-image.mjs draws the link preview image in it.
 
-chat/vendor/chutes-attest-web-0.1.0-v0.11.0.tgz
-    The chutes-attest-web package of chutesai/chutes-attest v0.11.0
+chat/vendor/chutes-attest-web-0.3.0-v0.13.0.tgz
+    The chutes-attest-web package of chutesai/chutes-attest v0.13.0
     (https://github.com/chutesai/chutes-attest): PolyForm Shield License 1.0.0 and MIT, as the
     LICENSE, NOTICE and THIRD_PARTY_LICENSES files in the package say.
 

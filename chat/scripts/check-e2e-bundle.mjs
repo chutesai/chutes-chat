@@ -1,7 +1,7 @@
 // Checks a real chat build (chat/dist) for end-to-end encrypted inference:
 //   - the test root of the Playwright build (chat/src/lib/e2e/test-attest.ts) is not in it;
 //   - the ML-KEM module and the DCAP module it ships are the pinned bytes;
-//   - the verifier's pinned trust root (Intel's SGX root CA, by sha256) and NVIDIA's NRAS policy pin are in it;
+//   - the verifier's pinned trust root (Intel's SGX root CA, by sha256) and its two NRAS policy pins are in it;
 //   - the web search's pins (chat/src/lib/websearch/pins.json: measurement keys and endpoint ids) are in it, and the
 //     test keys of chutes-tdx-measure's vectors (used by the search tests only) are not.
 //
@@ -22,7 +22,8 @@ const pinOf = (text, name) => {
 const MLKEM = pinOf(read('chat/src/lib/e2e/mlkem-pin.ts'), 'MLKEM_WASM_SHA256');
 const DCAP = /dcapWasmSha256:\s*'([0-9a-f]{64})'/.exec(read('chat/src/lib/e2e/attest-pin.ts'))[1];
 const INTEL_ROOT = pinOf(read('node_modules/chutes-attest-web/dist/tdx/verify.js'), 'INTEL_SGX_ROOT_CA_SHA256');
-const NRAS_POLICY = pinOf(read('node_modules/chutes-attest-web/dist/nras/nras.js'), 'POLICY_SHA256');
+// One policy for each claims version NVIDIA is asked for: 3.0 and 4.0.
+const NRAS_POLICIES = ['POLICY_SHA256', 'POLICY_4_SHA256'].map((name) => pinOf(read('node_modules/chutes-attest-web/dist/nras/nras.js'), name));
 const TEST_ROOT_MARKERS = ['chutes-chat-e2e-test-root', 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWu2yRsP', 'stub/model-TEE', '/__e2e/'];
 // The web search's pinned measurement keys (chat/src/lib/websearch/pins.json), and the test keys of chutes-tdx-measure's
 // vectors (their private seeds are public), which chat/src/lib/websearch/vm-attest.test.ts injects.
@@ -62,7 +63,7 @@ for (const path of files(dist)) {
 if (!wasm.has(MLKEM)) problems.push(`no mlkem.wasm with the pinned sha256 ${MLKEM}`);
 if (!wasm.has(DCAP)) problems.push(`no dcap.wasm with the pinned sha256 ${DCAP}`);
 if (!text.includes(INTEL_ROOT)) problems.push(`the Intel SGX root CA pin ${INTEL_ROOT} is not in the bundle`);
-if (!text.includes(NRAS_POLICY)) problems.push(`the NRAS policy pin ${NRAS_POLICY} is not in the bundle`);
+for (const policy of NRAS_POLICIES) if (!text.includes(policy)) problems.push(`the NRAS policy pin ${policy} is not in the bundle`);
 for (const key of SEARCH_KEYS) {
   if (TEST_MEASUREMENT_KEYS.includes(key)) problems.push(`the web search pins a test measurement key (${key})`);
   if (!text.includes(key)) problems.push(`the web search measurement key ${key} is not in the bundle`);
