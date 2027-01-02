@@ -4,7 +4,7 @@
  * at another chute. A TEE model that is not here is never sent in plaintext either: it shows as unavailable until a
  * release adds it.
  *
- * Source, as of 2026-12-19T18:58Z: llm.chutes.ai/v1/models (`chute_id`, `confidential_compute: true`) and
+ * Source, as of 2027-01-01T21:51Z: llm.chutes.ai/v1/models (`chute_id`, `confidential_compute: true`) and
  * api.chutes.ai/chutes/{id}, every chute owned by `chutes` with `tee: true` and external egress off.
  * chat/scripts/tee-models-check.mjs computes that set from the live sources and compares it with this map (`--write`
  * updates the map and this line's time).
@@ -28,6 +28,16 @@ export const E2E_MODELS: Readonly<Record<string, string>> = Object.freeze({
   'zai-org/GLM-5.2-TEE': '08901219-159f-55a7-87cf-9d0d02744668',
   'moonshotai/Kimi-K3-TEE': '0bb5d4c2-b5da-587d-b88e-62b4839028ec',
   'sn120/SN120-I-9B-TEE': 'b79ce8ea-7824-5e2e-8483-aa82c6d3ee68',
+  'Qwen/Qwen3-30B-A3B-Instruct-2507-TEE': 'dbccddac-c54f-5c07-b045-1ae2f047a046',
+  'Qwen/Qwen3-Coder-Next-TEE': '6320ab82-9e94-5d63-8e38-d136f61dc157',
+  'Qwen/Qwen3-VL-30B-A3B-Instruct-TEE': '1d870217-49c4-5575-b5c6-90835eb3bcac',
+  'deepseek-ai/DeepSeek-V3.2-TEE': '398651e1-5f85-5e50-a513-7c5324e8e839',
+  'meta/Muse-Glimmer-1.5-30B-TEE': '9b19afbc-2930-55eb-b919-6d53829f09cf',
+  'mistralai/Mistral-Nemo-Instruct-2407-TEE': '35fa4662-e620-5fe1-836f-7852445b7b53',
+  'moonshotai/Kimi-K3.1-Pro-TEE': 'fc087156-7968-52d0-9b3c-c441b93d1277',
+  'openai/gpt-oss-120b-TEE': '8f3bb827-b9e6-5487-88bc-ee8f0c6f5810',
+  'tencent/Hy4.1-Flash-TEE': '9cc337f5-986e-56da-9841-ef2be117bef7',
+  'zai-org/GLM-5.4-TEE': '8d10b640-00e1-509d-bee1-5f24e778d34a',
 })
 
 /** An image model the chat calls end-to-end encrypted (the backend's image allowlist). */

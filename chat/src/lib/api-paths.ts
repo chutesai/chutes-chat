@@ -53,6 +53,11 @@ export function signInStartUrl(): string {
   return `${OAUTH_START}?${new URLSearchParams({ next: CALLBACK_PAGE })}`
 }
 
+/** The same sign-in straight at the Chutes sign-in service, whose page takes a hotkey (chutes.ai's doesn't). */
+export function hotkeySignInUrl(): string {
+  return `${signInStartUrl()}&intent=hotkey`
+}
+
 /**
  * `POST {purpose}` (a normal chat write: Origin, session, CSRF token): starts a step-up and answers `{authorize_url}`,
  * the IdP round trip the browser then goes to; the backend returns to `/auth/callback/?step_up=<purpose>`.

@@ -63,6 +63,17 @@ describe('Sign-in page', () => {
     expect(localStorage.length).toBe(0)
   })
 
+  it('links people with a hotkey straight to the Chutes sign-in service', () => {
+    render(<SignInPage />)
+    expect(screen.getByRole('link', { name: 'Sign in with a hotkey' })).toHaveAttribute('href', '/api/auth/oauth/start?next=%2Fauth%2Fcallback%2F&intent=hotkey')
+  })
+
+  it('says how to use another account, with the page that signs out', () => {
+    render(<SignInPage />)
+    expect(screen.getByRole('link', { name: /^chutes\.ai/ })).toHaveAttribute('href', 'https://chutes.ai/sign-in/')
+    expect(screen.getByText(/^To use another account, sign out at/)).toHaveTextContent('To use another account, sign out at chutes.ai ↗ first.')
+  })
+
   it('never echoes ?error= text from the URL', async () => {
     vi.mocked(useSearchParams).mockReturnValueOnce(
       new URLSearchParams('error=Your+account+is+locked.+Call+555-0100') as unknown as ReturnType<typeof useSearchParams>,

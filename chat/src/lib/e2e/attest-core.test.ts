@@ -76,14 +76,16 @@ describe('relayUrl', () => {
 interface Served { bucket: number; entries: unknown[]; fetchedAt?: number }
 
 /** `served` for every instance, or by instance id. */
-function attestor(everyone: Served | { status: number } | Record<string, Served | { status: number }>, options: { measurements?: number } = {}) {
+function attestor(everyone: Served | { status: number } | Record<string, Served | { status: number }>, options: { measurements?: number[] } = {}) {
+  const refused = [...(options.measurements ?? [])]
   const requests: string[] = []
   const slept: number[] = []
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
     requests.push(url)
     if (url === 'https://api.chutes.ai/servers/tdx/measurements') {
-      return options.measurements ? new Response('', { status: options.measurements }) : new Response(MEASUREMENTS)
+      const status = refused.shift()
+      return status ? new Response('', { status }) : new Response(MEASUREMENTS)
     }
     if (url === 'https://api.chutes.ai/chutes/image_digests') return new Response(IMAGE_DIGESTS)
     if (url.startsWith(`${ORIGIN}/api/chat/e2e/evidence/`)) {
@@ -142,8 +144,10 @@ describe('createAttestor', () => {
   })
 
   it('a missing measurement list or evidence cache gives no verdict, after retrying a 503', async () => {
-    const missingList = attestor({ bucket: currentBucket(), entries: [] }, { measurements: 502 })
-    expect((await missingList.attestor.verifyInstances({ chuteId: CHUTE, origin: ORIGIN, instances: [instance] }, null))[0]).toMatchObject({ code: 'unavailable' })
+    const missingList = attestor({ bucket: currentBucket(), entries: [] }, { measurements: [502, 429, 502] })
+    expect((await missingList.attestor.verifyInstances({ chuteId: CHUTE, origin: ORIGIN, instances: [instance] }, null))[0]).toMatchObject({ code: 'unavailable', reason: expect.stringContaining('measurements answered 502') })
+    expect(missingList.requests.filter((url) => url.endsWith('/measurements'))).toHaveLength(3)
+    expect(missingList.slept).toEqual([1000, 3000])
     const pending = attestor({ status: 503 })
     expect((await pending.attestor.verifyInstances({ chuteId: CHUTE, origin: ORIGIN, instances: [instance] }, null))[0]).toMatchObject({ code: 'unavailable' })
     expect(pending.requests.filter((url) => url.includes('/e2e/evidence/'))).toHaveLength(3)
@@ -155,6 +159,19 @@ describe('createAttestor', () => {
     const [verdict] = await a.verifyInstances({ chuteId: CHUTE, origin: ORIGIN, instances: [instance] }, null)
     expect(verdict!.verified).toBe(false)
     expect(verdict!.code).not.toBe('ok')
+  })
+
+  it('a measurement list that comes at the third read is used', async () => {
+    vi.stubEnv('PUBLIC_CHAT_E2E_TEST_ATTEST', '1')
+    const bucket = currentBucket()
+    const nonce = await bucketNonce(CHUTE, bucket)
+    const payload = { chute_id: CHUTE, instance_id: 'inst-1', nonce, report_data: await sha256Hex(utf8(nonce + KEY)), level: 'vm' }
+    const { attestor: a, requests, slept } = attestor({ bucket, entries: [{ instance_id: 'inst-1', test_attestation: signTest(payload) }] }, { measurements: [502, 502] })
+    for (let turn = 0; turn < 2; turn += 1) {
+      expect((await a.verifyInstances({ chuteId: CHUTE, origin: ORIGIN, instances: [instance] }, null))[0]).toMatchObject({ code: 'ok' })
+    }
+    expect(requests.filter((url) => url.endsWith('/measurements'))).toHaveLength(3)
+    expect(slept).toEqual([1000, 3000])
   })
 
   it('the test root (Playwright builds only) binds the listed key to the browser’s nonce', async () => {

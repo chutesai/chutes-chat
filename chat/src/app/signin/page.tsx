@@ -1,6 +1,7 @@
 import React from 'react'
 import { navigate, useRouter, useSearchParams } from '@/lib/nav'
 import * as api from '@/lib/api'
+import { hotkeySignInUrl } from '@/lib/api-paths'
 import { config } from '@/lib/config'
 import { routeForStatus } from '@/lib/encryption-bootstrap'
 import { takePinResetNotice } from '@/lib/session-key'
@@ -8,11 +9,15 @@ import { SIGN_OUT_INCOMPLETE_MESSAGE, signInErrorMessage } from '@/lib/sign-in-e
 import { useEncryption } from '@/components/encryption-provider'
 import { Button, Card, ErrorText, Notice, TextInput } from '@/components/ui'
 
+/** chutes.ai's sign-in page: somebody signed in there finds its sign-out on it. */
+const CHUTES_ACCOUNT_PAGE = 'https://chutes.ai/sign-in/'
+const LINK = 'whitespace-nowrap text-accent underline decoration-accent/40 underline-offset-4 hover:decoration-accent'
+
 /**
  * Sign-in: "Sign in with Chutes" (the only real sign-in: the site's OAuth
- * start, a top-level navigation), plus a fake-user test sign-in rendered only
- * when the frontend is built in test mode (PUBLIC_CHAT_TEST_MODE=true) — the
- * backend refuses it outside dev/test.
+ * start, a top-level navigation), a link to the same for a hotkey, plus a
+ * fake-user test sign-in rendered only when the frontend is built in test mode
+ * (PUBLIC_CHAT_TEST_MODE=true) — the backend refuses it outside dev/test.
  */
 function SignInForm() {
   const router = useRouter()
@@ -83,6 +88,13 @@ function SignInForm() {
       <Button onClick={handleChutesSignIn} disabled={isRedirecting || isTestSigningIn}>
         {isRedirecting ? 'Redirecting to Chutes…' : <>Sign in with Chutes <span aria-hidden="true">›</span></>}
       </Button>
+      <p className="text-sm">
+        <a href={hotkeySignInUrl()} className={LINK}>Sign in with a hotkey</a>
+      </p>
+      <p className="text-sm leading-relaxed text-reading">
+        To use another account, sign out at{' '}
+        <a href={CHUTES_ACCOUNT_PAGE} target="_blank" rel="noopener noreferrer" className={LINK}>chutes.ai&nbsp;↗</a> first.
+      </p>
 
       {config.TEST_MODE ? (
         <form onSubmit={handleTestSignIn} className="space-y-3 border-t border-border pt-5" aria-label="Test-mode sign-in">

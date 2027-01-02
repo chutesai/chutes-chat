@@ -133,8 +133,9 @@ export function PwaManager() {
       .then((reg) => {
         if (cancelled) return
         registration = reg
-        watch(reg.waiting)
-        reg.addEventListener('updatefound', () => watch(reg.installing))
+        // Registering brings this page's own build, whose worker waits for the old one's tabs to close. Only one found later is news.
+        const own = reg.installing ?? reg.waiting
+        reg.addEventListener('updatefound', () => { if (reg.installing !== own) watch(reg.installing) })
       })
       .catch((err) => console.warn('Service worker registration failed:', err))
     return () => {
@@ -193,6 +194,8 @@ export function PwaManager() {
             type="button"
             className="inline-flex items-center gap-1 bg-action px-2 py-0.5 text-action-fg hover:bg-action-hover"
             onClick={() => {
+              // Another tab let it take over already: nothing would change here any more.
+              if (waiting.state !== 'installed') return window.location.reload()
               reloading.current = true
               waiting.postMessage({ type: 'SKIP_WAITING' })
             }}

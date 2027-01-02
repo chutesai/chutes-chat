@@ -19,7 +19,7 @@ export function signInErrorMessage(error: string): string {
     case 'expired':
       return 'The sign-in took too long, or this session ended. Please try again.'
     case 'other_account':
-      return 'Chutes signed in a different account. Confirm with the Chutes account you use here.'
+      return 'Chutes signed in a different account. Sign out at chutes.ai first, then confirm with the Chutes account you use here.'
     case 'blocked':
       return 'This Chutes account can’t use Chutes Chat.'
     case 'unavailable':

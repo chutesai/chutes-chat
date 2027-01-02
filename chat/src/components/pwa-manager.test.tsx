@@ -14,10 +14,13 @@ afterEach(() => {
 })
 
 describe('PwaManager', () => {
-  it('registers the worker and offers a reload when a new version is waiting', async () => {
+  // The reloaded page registers its own build's worker, which then waits: that one is no news.
+  it.each(['installing', 'waiting'] as const)('registers the worker and offers a reload for a later version, not for its own one (%s)', async (at) => {
     vi.stubEnv('PUBLIC_CHAT_ENABLE_SW', 'true')
-    const waiting = { state: 'installed', postMessage: vi.fn(), addEventListener: vi.fn() }
-    const registration = { waiting, installing: null, addEventListener: vi.fn(), update: vi.fn(async () => {}) }
+    const worker = () => Object.assign(new EventTarget(), { state: 'installing', postMessage: vi.fn() })
+    const installed = (one: ReturnType<typeof worker>) => act(() => { one.state = 'installed'; one.dispatchEvent(new Event('statechange')) })
+    const own = worker()
+    const registration = Object.assign(new EventTarget(), { installing: null as unknown, waiting: null as unknown, [at]: own, update: vi.fn(async () => {}) })
     const register = vi.fn(async () => registration)
     Object.defineProperty(navigator, 'serviceWorker', {
       configurable: true,
@@ -27,9 +30,25 @@ describe('PwaManager', () => {
     await act(async () => {})
     // The build id rides on the script URL (its caches are named after it).
     expect(register).toHaveBeenCalledWith('/sw.js?v=dev', { scope: '/', updateViaCache: 'none' })
-    const prompt = await screen.findByTestId('update-prompt')
-    fireEvent.click(within(prompt, 'Reload'))
-    expect(waiting.postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' })
+    // The browser tells of the own one after `register` has answered.
+    if (at === 'installing') registration.dispatchEvent(new Event('updatefound'))
+    installed(own)
+    expect(screen.queryByTestId('update-prompt')).toBeNull()
+    const later = worker()
+    Object.assign(registration, { installing: later, waiting: own })
+    registration.dispatchEvent(new Event('updatefound'))
+    expect(screen.queryByTestId('update-prompt')).toBeNull()
+    installed(later)
+    fireEvent.click(within(await screen.findByTestId('update-prompt'), 'Reload'))
+    expect(later.postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' })
+    expect(own.postMessage).not.toHaveBeenCalled()
+    // Another tab let it take over: the button reloads by itself.
+    const reload = vi.fn()
+    vi.stubGlobal('location', { ...window.location, reload })
+    later.state = 'activated'
+    fireEvent.click(within(screen.getByTestId('update-prompt'), 'Reload'))
+    expect(reload).toHaveBeenCalledOnce()
+    expect(later.postMessage).toHaveBeenCalledOnce()
   })
 
   it('registers through a Trusted Types policy that only accepts the worker script', async () => {

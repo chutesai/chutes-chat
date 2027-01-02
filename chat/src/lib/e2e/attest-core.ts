@@ -44,6 +44,8 @@ const TEST_BUILD = import.meta.env.PUBLIC_CHAT_E2E_TEST_ATTEST === '1'
 export const MEASUREMENTS_URL = TEST_BUILD ? '/__e2e/tdx-measurements.json' : 'https://api.chutes.ai/servers/tdx/measurements'
 export const IMAGE_DIGESTS_URL = TEST_BUILD ? '/__e2e/image-digests.json' : 'https://api.chutes.ai/chutes/image_digests'
 const MEASUREMENTS_TTL_MS = 600_000
+/** Without the list no instance can be checked and nothing is sent, so a short fault is waited out. */
+const MEASUREMENTS_PAUSES_MS = [1000, 3000]
 const IMAGE_DIGESTS_TTL_MS = 60_000
 const INTEL_ROOT_CA_DER = 'https://certificates.trustedservices.intel.com/IntelSGXRootCA.der'
 const MAX_EVIDENCE_BYTES = 4 * 1024 * 1024
@@ -187,7 +189,13 @@ export function createAttestor(options: AttestorOptions = {}) {
 
   const measurementList = async (): Promise<MeasurementList> => {
     if (measurements && now() < measurements.expires) return measurements.value
-    const value = parseMeasurements(await publicDocument(MEASUREMENTS_URL), MEASUREMENTS_URL)
+    let bytes: Uint8Array | null = null
+    for (const pause of MEASUREMENTS_PAUSES_MS) {
+      bytes = await publicDocument(MEASUREMENTS_URL).catch(() => null)
+      if (bytes) break
+      await sleep(pause)
+    }
+    const value = parseMeasurements(bytes ?? (await publicDocument(MEASUREMENTS_URL)), MEASUREMENTS_URL)
     measurements = { value, expires: now() + MEASUREMENTS_TTL_MS }
     return value
   }
